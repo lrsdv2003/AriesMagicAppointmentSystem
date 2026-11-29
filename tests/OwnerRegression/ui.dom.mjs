@@ -234,7 +234,13 @@ for(const name of ['Bookings-ClientDashboard','Bookings-MyBookings','Bookings-Cl
  const dom=fixture(name),d=dom.window.document;
  check(d.body.classList.contains('client-hub'),name+' lacks Client-only hub shell');
  check(!d.querySelector('.client-navbar-wrap,.cx-account-nav,.client-footer'),name+' duplicates marketing/account navigation');
- const nav=d.querySelector('.hub-sidebar .hub-navigation');check(nav?.querySelectorAll('a').length===4&&nav.querySelectorAll('.hub-nav-group').length===2,name+' lost grouped Client destinations');
+ const destinations = ['/Bookings/Dashboard', '/Bookings/MyBookings', '/Payments/MyUploads',
+     '/RescheduleRequests/MyRequests', '/Payments/MyRefundRequests'];
+ for (const navigation of ['.hub-sidebar .hub-navigation', '#hubFallback .hub-navigation']) {
+     const links = [...d.querySelectorAll(navigation + ' a')].map(link => link.getAttribute('href'));
+     assert.deepEqual(links, destinations, name + ' lost or reordered Client navigation destinations');
+     checks++;
+ }
  check(d.querySelector('#hubFallback summary')&&d.querySelector('#hubDrawer[data-diagnostics]')===null,name+' loses no-script navigation or exposes diagnostics');
  check(d.querySelector('.hub-account-dropdown form[action="/Account/Logout"][method=post] input[name=__RequestVerificationToken]'),name+' loses protected logout');
  dom.window.close();
@@ -280,14 +286,31 @@ for(const role of ['Staff','Owner']){
  const dom=fixture('Dashboard-'+role),d=dom.window.document,w=dom.window;
  check(d.body.classList.contains('midnight-workspace'),role+': scoped workspace shell');
  check(d.querySelector('link[href*="/css/internal-core.css"]')&&d.querySelector('link[href*="/css/'+role.toLowerCase()+'.css"]'),role+': consolidated workspace stylesheets');
- check(d.querySelector('.staff-round2-header-identity strong')?.textContent===role+' Dashboard',role+': accessible workspace identity');
+ const identity = d.querySelector('.staff-round2-header-identity');
+ check(identity?.querySelector('.workspace-brand')?.getAttribute('aria-label') === 'Aries d’ Magic Artist home'
+     && identity.querySelector('.workspace-header-path span')?.textContent === role + ' workspace'
+     && identity.querySelector('.workspace-header-path [aria-current=page]')?.textContent === role + ' Dashboard',
+     role + ': accessible brand, workspace and current page identity');
  check(!d.querySelector('.dashboard-topbar input[type=search]'),role+': no unsupported global search');
  const nav=[...d.querySelectorAll('.sidebar-nav a')].map(a=>a.getAttribute('href'));
  for(const controller of role==='Staff'?['Bookings','Calendar','Services','RescheduleRequests','History']:['Payments','Calendar','Reports','Services','History','Personnel','SystemActivity','TrashHistory'])
   check(nav.some(h=>h.startsWith('/'+controller)),role+': preserves '+controller+' navigation');
  for(const controller of role==='Staff'?['Payments','Reports','UserManagement','SystemActivity','Personnel','TrashHistory']:['UserManagement'])
   check(!nav.some(h=>h.startsWith('/'+controller)),role+': excludes unauthorized '+controller+' navigation');
- check(!d.querySelector('.role-workspace form[method=post]'),role+': dashboard review links do not make instant decisions');
+ const dashboardForms = [...d.querySelectorAll('main form[method=post], .role-workspace form[method=post]')];
+ if (role === 'Staff') check(dashboardForms.length === 0, 'Staff dashboard actions remain navigation only');
+ else {
+     check(dashboardForms.length > 0, 'Owner dashboard exposes cancellation for eligible fixture bookings');
+     for (const form of dashboardForms) {
+         const modal = form.closest('.modal[aria-hidden=true]');
+         check(form.hasAttribute('data-owner-cancellation') && form.getAttribute('action') === '/Bookings/CancelAsOwner'
+             && form.querySelector('input[name=__RequestVerificationToken]')
+             && form.querySelector('textarea[name=reason][required]')
+             && modal && [...d.querySelectorAll('button[type=button][data-bs-target]')]
+                 .some(button => button.getAttribute('data-bs-target') === '#' + modal.id),
+             'Owner dashboard requires an explicit, protected cancellation confirmation');
+     }
+ }
  check(d.querySelector('.sidebar-link.active')?.getAttribute('aria-current')==='page',role+': active destination announced');
  run(dom,'internal-workspaces.js');
  check([...d.querySelectorAll('table th')].every(th=>th.getAttribute('scope')&&th.getAttribute('role')==='columnheader'),role+': responsive table headers retain explicit associations');
