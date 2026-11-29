@@ -27,7 +27,8 @@
     "booking.css": [
       "booking-concierge.css",
       "booking-location.css",
-      "confirmed-booking-edit-20261109.css"
+      "confirmed-booking-edit-20261109.css",
+      "booking-wizard-notices.css"
     ],
     "packages.css": [
       "package-cards.css",
@@ -504,6 +505,11 @@
         },
         {
           "source": "client-messaging-final-20261108.css",
+          "before": "\n",
+          "after": "\n\n\n"
+        },
+        {
+          "source": "booking-wizard-notices.css",
           "before": "\n",
           "after": "\n"
         }

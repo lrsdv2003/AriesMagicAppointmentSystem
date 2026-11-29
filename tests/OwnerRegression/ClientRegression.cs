@@ -49,7 +49,12 @@ static class ClientRegression
         var availability=Json(await controller.CheckScheduleAvailability(date,new TimeSpan(10,0,0),null));
         var ids=availability.GetProperty("availableIds").EnumerateArray().Select(x=>x.GetInt32()).ToList();
         check(ids.Contains(shortPackage.Id)&&!ids.Contains(longPackage.Id),"Package availability respects each package's duration");
-        check(!Json(await controller.CheckScheduleAvailability(DateTime.Today,new TimeSpan(10,0,0),shortPackage.Id)).GetProperty("available").GetBoolean(),"Availability enforces three-day advance notice");
+        var businessToday = FeedbackPolicy.BusinessNow.Date;
+        var morning = TimeSpan.FromHours(10);
+        check(Json(await controller.CheckScheduleAvailability(businessToday, morning, shortPackage.Id))
+            .GetProperty("available").GetBoolean(), "Availability accepts an open same-day slot on the Philippine calendar");
+        check(Json(await controller.CheckScheduleAvailability(businessToday.AddDays(-1), morning, shortPackage.Id))
+            .GetProperty("status").GetString() == "invalid", "Availability rejects past Philippine calendar dates");
         check(!Json(await controller.CheckScheduleAvailability(date,new TimeSpan(12,30,0),shortPackage.Id)).GetProperty("available").GetBoolean(),"Existing confirmed event blocks overlapping requests");
         check(!Json(await controller.CheckScheduleAvailability(date, TimeSpan.FromHours(13), shortPackage.Id))
             .GetProperty("available").GetBoolean(), "Availability enforces the turnaround buffer after a confirmed booking");

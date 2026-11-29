@@ -100,7 +100,8 @@
       "client-round2-20261108.css",
       "client-ultra-20261108.css",
       "client-pro-max-20261108.css",
-      "client-messaging-final-20261108.css"
+      "client-messaging-final-20261108.css",
+      "booking-wizard-notices.css"
     ],
     "client-form-overrides.css": [
       "client-round2-20261108.css",
