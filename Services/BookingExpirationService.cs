@@ -21,40 +21,62 @@ namespace AriesMagicAppointmentSystem.Services
         private readonly ApplicationDbContext _context;
         private readonly ISystemActivityService _activityService;
         private readonly ILogger<BookingExpirationService> _logger;
+        private readonly IScheduleApplicationLock _scheduleLock;
 
         public BookingExpirationService(
             ApplicationDbContext context,
             UserManager<ApplicationUser> userManager,
             ISystemActivityService activityService,
-            ILogger<BookingExpirationService> logger)
+            ILogger<BookingExpirationService> logger,
+            IScheduleApplicationLock? scheduleLock = null)
         {
             _context = context;
             _activityService = activityService;
             _logger = logger;
+            _scheduleLock = scheduleLock ?? new SqlServerScheduleApplicationLock(context);
         }
 
         public async Task<int> ExpireOverdueBookingsAsync()
         {
             var currentUtc = DateTime.UtcNow;
-            // Read only ids first; each booking and its payment evidence are rechecked inside
-            // a SERIALIZABLE transaction to coordinate with PaymentController.Upload.
-            var candidateIds = await _context.Bookings.AsNoTracking()
+            // Capture the lock footprint without holding SQL row locks while waiting for the
+            // mutex. The booking and payment evidence are rechecked inside the transaction.
+            var candidates = await _context.Bookings.AsNoTracking()
                 .Where(b => b.Status == BookingStatus.AwaitingDownpayment && b.ArchivedAt == null)
                 .Where(b => _context.BookingTimelines.Any(t =>
                     t.BookingId == b.Id && t.EventType == TimelineEventType.PaymentWindowOpened
                     && t.CreatedAt <= currentUtc.AddHours(-24)))
-                .Select(b => b.Id).ToListAsync();
+                .Select(b => new { b.Id, b.EventDate, b.StartTime, b.EndTime }).ToListAsync();
 
             var count = 0;
-            foreach (var id in candidateIds)
+            foreach (var candidate in candidates)
             {
+                var id = candidate.Id;
+                var slot = new Booking { EventDate = candidate.EventDate, StartTime = candidate.StartTime, EndTime = candidate.EndTime };
                 await using var transaction =
                     await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-                var booking = await _context.Bookings
-                    .Include(b => b.Payments)
-                    .FirstOrDefaultAsync(b => b.Id == id);
+                var acquired = true;
+                foreach (var date in BookingSchedulePolicy.LockDates(slot).Distinct().OrderBy(d => d))
+                {
+                    if (!(await _scheduleLock.AcquireAsync(date)).Acquired)
+                    {
+                        acquired = false;
+                        break;
+                    }
+                }
+                if (!acquired)
+                {
+                    await transaction.RollbackAsync();
+                    _logger.LogWarning("Schedule lock was unavailable while checking expiration for booking {BookingId}", id);
+                    continue;
+                }
+                var booking = await _context.Bookings.FirstOrDefaultAsync(b => b.Id == id);
+                if (booking != null) await _context.Entry(booking).ReloadAsync();
 
-                if (booking == null || booking.Status != BookingStatus.AwaitingDownpayment
+                if (booking == null || _context.Entry(booking).State == EntityState.Detached
+                    || booking.EventDate != candidate.EventDate
+                    || booking.StartTime != candidate.StartTime || booking.EndTime != candidate.EndTime
+                    || booking.Status != BookingStatus.AwaitingDownpayment
                     || booking.ArchivedAt != null)
                 {
                     await transaction.RollbackAsync();
@@ -70,8 +92,11 @@ namespace AriesMagicAppointmentSystem.Services
 
                 // A successful in-window submission remains protected while Owner review is pending.
                 // Additional-evidence requests likewise retain the original proof record for review.
-                if (booking.Payments.Any(p => p.Status is PaymentStatus.Pending
-                        or PaymentStatus.Verified or PaymentStatus.AdditionalEvidenceRequired))
+                // With no pending or verified payment, AwaitingDownpayment is not a schedule
+                // occupant before or after expiration; no neighboring route link is changed.
+                if (await _context.Payments.AsNoTracking().AnyAsync(p => p.BookingId == id
+                    && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Verified
+                        || p.Status == PaymentStatus.AdditionalEvidenceRequired)))
                 {
                     await transaction.RollbackAsync();
                     continue;

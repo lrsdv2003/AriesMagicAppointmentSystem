@@ -73,6 +73,7 @@
 @if (role != "Staff" && role != "Owner") {
     <link rel="stylesheet" href="~/css/aries-round3-ui.css" asp-append-version="true" />
 }
+    <link rel="stylesheet" href="~/css/global-modals.css" asp-append-version="true" />
 </head>
 <body class="internal-ui dashboard-body midnight-workspace @(role.ToLowerInvariant())-dashboard">
 <a class="ui-skip-link" href="#mainContent">Skip to content</a>
@@ -126,6 +127,7 @@
 </div>
 <script src="~/lib/jquery/dist/jquery.min.js"></script>
 <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<script src="~/js/aries-confirm.js" asp-append-version="true"></script>
 <script src="~/js/communication-global.js" asp-append-version="true"></script>
 @await RenderSectionAsync("Scripts", required: false)
 <script src="~/js/account-avatar.js" asp-append-version="true"></script>

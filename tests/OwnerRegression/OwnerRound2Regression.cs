@@ -12,7 +12,7 @@ static class OwnerRound2Regression
     public static async Task RunAsync(ApplicationDbContext db, Action<bool,string> check)
     {
         var financials = new PaymentFinancialService(db);
-        var controller = new PaymentsController(db, null!, null!, null!, null!, null!, null!, new ConfigurationBuilder().Build(), financials);
+        var controller = new PaymentsController(db, null!, null!, null!, null!, null!, null!, new ConfigurationBuilder().Build(), financials, ScheduleTestDependencies.Lock(db), ScheduleTestDependencies.Distance());
         var client = new User {FullName="Round 2 Queue Fixture", Role="Client"};
         var package = new Service {Name="Round 2 Queue Package", Price=10000};
         var timestamp = new DateTime(2026,11,15,1,0,0);

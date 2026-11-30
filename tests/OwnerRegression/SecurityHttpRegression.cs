@@ -25,7 +25,7 @@ static class SecurityHttpRegression
         builder.Services.AddAuthentication("Fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("Fixture", _ => { });
         builder.Services.AddAuthorization();
         builder.Services.AddControllersWithViews().AddApplicationPart(typeof(PaymentsController).Assembly).AddControllersAsServices();
-        builder.Services.AddSingleton(new PaymentsController(db, null!, null!, null!, null!, null!, new SystemActivityService(db), new ConfigurationBuilder().Build(), new PaymentFinancialService(db)));
+        builder.Services.AddSingleton(new PaymentsController(db, null!, null!, null!, null!, null!, new SystemActivityService(db), new ConfigurationBuilder().Build(), new PaymentFinancialService(db), ScheduleTestDependencies.Lock(db), ScheduleTestDependencies.Distance()));
         await using var app = builder.Build();
         app.Urls.Add("http://127.0.0.1:0");
         app.UseAuthentication();

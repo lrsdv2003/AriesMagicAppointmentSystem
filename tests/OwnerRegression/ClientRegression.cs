@@ -23,7 +23,7 @@ static class ClientRegression
         await using var provider = services.BuildServiceProvider();
         var users = provider.GetRequiredService<UserManager<ApplicationUser>>();
         var finance = new PaymentFinancialService(db);
-        var history = new HistoryService(db,users,finance);
+        var history = new HistoryService(db,users,finance,ScheduleTestDependencies.Lock(db),ScheduleTestDependencies.Distance());
         var client = new User { FullName="Client UI fixture",Role="Client" };
         var shortPackage = new Service {Name="Client short package",Price=6000,DurationInHours=1};
         var longPackage = new Service {Name="Client long package",Price=12000,DurationInHours=4};
@@ -53,8 +53,9 @@ static class ClientRegression
         var morning = TimeSpan.FromHours(10);
         check(Json(await controller.CheckScheduleAvailability(businessToday, morning, shortPackage.Id))
             .GetProperty("available").GetBoolean(), "Availability accepts an open same-day slot on the Philippine calendar");
-        check(Json(await controller.CheckScheduleAvailability(businessToday.AddDays(-1), morning, shortPackage.Id))
-            .GetProperty("status").GetString() == "invalid", "Availability rejects past Philippine calendar dates");
+        var pastAvailability = Json(await controller.CheckScheduleAvailability(businessToday.AddDays(-1), morning, shortPackage.Id));
+        check(!pastAvailability.GetProperty("available").GetBoolean() && pastAvailability.GetProperty("status").GetString() == "invalid",
+            "Availability rejects past Philippine calendar dates");
         check(!Json(await controller.CheckScheduleAvailability(date,new TimeSpan(12,30,0),shortPackage.Id)).GetProperty("available").GetBoolean(),"Existing confirmed event blocks overlapping requests");
         check(!Json(await controller.CheckScheduleAvailability(date, TimeSpan.FromHours(13), shortPackage.Id))
             .GetProperty("available").GetBoolean(), "Availability enforces the turnaround buffer after a confirmed booking");
@@ -76,6 +77,9 @@ static class ClientRegression
         var invalidBooking = new BookingStepTwoViewModel();
         check(!Validator.TryValidateObject(invalidBooking,new ValidationContext(invalidBooking),errors,true)&&new[]{"EventType","PartyVenue","ContactPerson","ContactNumber","PaxCount"}.All(field=>errors.Any(error=>error.MemberNames.Contains(field))),"Single-page booking still requires event, venue, contact, and guest data");
         check(ClientBookingPresentation.NextAction(mine,new(){HasAdditionalEvidenceRequired=true}).Contains("clearer"),"Additional payment evidence takes precedence in next steps");
+        // A confirmed booking occupies the slot independently of its payment. Switch this
+        // separate fixture to awaiting payment to test the payment-lock lifecycle itself.
+        other.Status=BookingStatus.AwaitingDownpayment;
         other.StartTime=mine.StartTime;other.EndTime=mine.EndTime;
         var lockPayment=new Payment {Booking=other,Amount=2000,Status=PaymentStatus.Pending};
         db.Payments.Add(lockPayment);await db.SaveChangesAsync();

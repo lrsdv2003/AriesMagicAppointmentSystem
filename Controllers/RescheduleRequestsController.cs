@@ -19,18 +19,24 @@ namespace AriesMagicAppointmentSystem.Controllers
         private readonly EmailOutbox _emailOutbox;
         private readonly ISystemActivityService _activityService;
         private readonly UserManager<ApplicationUser> _userManager;
+        private readonly IScheduleApplicationLock _scheduleLock;
+        private readonly IVenueDistanceService? _venueDistanceService;
 
         public RescheduleRequestsController(
             ApplicationDbContext context,
             IEmailService emailService,
             UserManager<ApplicationUser> userManager,
-            ISystemActivityService? activityService = null)
+            ISystemActivityService? activityService = null,
+            IScheduleApplicationLock? scheduleLock = null,
+            IVenueDistanceService? venueDistanceService = null)
         {
             _context = context;
             _ = emailService; // Existing callers retained; delivery uses the persisted outbox.
             _emailOutbox = new EmailOutbox(context);
             _activityService = activityService ?? new SystemActivityService(context);
             _userManager = userManager;
+            _scheduleLock = scheduleLock ?? new SqlServerScheduleApplicationLock(context);
+            _venueDistanceService = venueDistanceService;
         }
 
         [Authorize(Roles = "Client")]
@@ -344,15 +350,65 @@ namespace AriesMagicAppointmentSystem.Controllers
             var reviewerName = reviewer?.FullName ?? reviewer?.Email ?? User.Identity?.Name ?? "Staff";
             RescheduleRequest? request;
 
-            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            // Derive the footprint outside the transaction to avoid holding row locks while
+            // waiting for the schedule mutex; re-read and compare everything after acquisition.
+            var snapshot = await _context.RescheduleRequests.AsNoTracking().Include(r => r.Booking)
+                .FirstOrDefaultAsync(r => r.Id == id);
+            if (snapshot?.Booking == null) return NotFound();
+            {
+                var booking = snapshot.Booking;
+                var oldDate = booking.EventDate;
+                var oldStart = booking.StartTime;
+                var oldEnd = booking.EndTime;
+                var newDate = snapshot.RequestedDate;
+                var newStart = snapshot.RequestedStartTime;
+                var newEnd = snapshot.RequestedEndTime;
+                if (newDate.Date != newStart.Date || newEnd <= newStart)
+                {
+                    TempData["Error"] = "The requested schedule is invalid. Submit a new request.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+                var candidate = new Booking { Id = booking.Id, EventDate = newDate.Date,
+                    StartTime = newStart, EndTime = newEnd, VenueLatitude = booking.VenueLatitude,
+                    VenueLongitude = booking.VenueLongitude };
+                await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                foreach (var date in BookingSchedulePolicy.LockDates(booking)
+                    .Concat(BookingSchedulePolicy.LockDates(candidate)).Distinct().OrderBy(d => d))
+                {
+                    var acquired = await _scheduleLock.AcquireAsync(date);
+                    if (!acquired.Acquired)
+                    {
+                        TempData["Error"] = acquired.ErrorMessage ?? "Schedule is being updated. Please try again.";
+                        return RedirectToAction(nameof(Details), new { id });
+                    }
+                }
                 request = await _context.RescheduleRequests
-                    .Include(r => r.Booking)
-                        .ThenInclude(b => b!.Client)
-                    .Include(r => r.Booking)
-                        .ThenInclude(b => b!.Service)
+                    .Include(r => r.Booking).ThenInclude(b => b!.Client)
+                    .Include(r => r.Booking).ThenInclude(b => b!.Service)
                     .FirstOrDefaultAsync(r => r.Id == id);
-
-                if (request == null || request.Booking == null) return NotFound();
+                if (request?.Booking == null) return NotFound();
+                booking = request.Booking;
+                if (request.Status != RescheduleRequestStatus.Pending || request.BookingId != candidate.Id
+                    || booking.Status != BookingStatus.Confirmed || booking.EventDate != oldDate
+                    || booking.StartTime != oldStart || booking.EndTime != oldEnd
+                    || request.RequestedDate != newDate || request.RequestedStartTime != newStart
+                    || request.RequestedEndTime != newEnd)
+                {
+                    TempData["Error"] = "The booking or reschedule request changed. Refresh and review it again.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+                if (await PaymentCompetitionMutationGuard.HasUnallocatedClaimAsync(_context, booking.Id, HttpContext.RequestAborted))
+                {
+                    TempData["Error"] = "The payment claim is still being reviewed. Resolve it before changing the schedule.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+                candidate.VenueLatitude = booking.VenueLatitude;
+                candidate.VenueLongitude = booking.VenueLongitude;
+                if (_venueDistanceService == null)
+                {
+                    TempData["Error"] = "Travel checks are unavailable. Please try again.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
 
                 if (request.Status != RescheduleRequestStatus.Pending)
                 {
@@ -370,6 +426,28 @@ namespace AriesMagicAppointmentSystem.Controllers
                 {
                     await transaction.RollbackAsync();
                     TempData["Error"] = $"Schedule Conflict Detected. {availability.Message}";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+
+                var occupied = BookingSchedulePolicy.ScheduleOccupancy(
+                    _context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking());
+                if (await BookingSchedulePolicy.Conflicts(occupied, booking.Id, newStart, newEnd).AnyAsync())
+                {
+                    TempData["Error"] = "This schedule conflicts with a confirmed or payment-locked reservation.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+                var routeBookings = await occupied.Where(b => b.Id != booking.Id
+                    && (b.EventDate.Date == oldDate.Date || b.EventDate.Date == newDate.Date)).ToListAsync();
+                var originalDay = routeBookings.Where(b => b.EventDate.Date == oldDate.Date).ToList();
+                var previous = originalDay.Where(b => b.StartTime < oldStart).OrderByDescending(b => b.StartTime).ThenByDescending(b => b.Id).FirstOrDefault();
+                var next = originalDay.Where(b => b.StartTime >= oldStart).OrderBy(b => b.StartTime).ThenBy(b => b.Id).FirstOrDefault();
+                var remainsBetween = oldDate.Date == newDate.Date && previous != null && next != null
+                    && newStart > previous.StartTime && newStart < next.StartTime;
+                var removalError = remainsBetween ? null : BookingSchedulePolicy.RemovalTravelError(booking, originalDay, _venueDistanceService);
+                var insertionError = BookingSchedulePolicy.InsertionTravelError(candidate, routeBookings, _venueDistanceService);
+                if (removalError != null || insertionError != null)
+                {
+                    TempData["Error"] = removalError ?? insertionError;
                     return RedirectToAction(nameof(Details), new { id });
                 }
 
@@ -448,6 +526,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             await transaction.CommitAsync();
             TempData["Success"] = $"{bookingCode} was rescheduled successfully.";
             return RedirectToAction(nameof(Index));
+            }
         }
 
         [Authorize(Roles = "Staff")]

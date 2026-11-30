@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Data.SqlClient;
 
 var checks = 0;
 void Check(bool condition, string name)
@@ -35,16 +36,50 @@ foreach(var name in new[] { "VerifyConfirmed", "RejectConfirmed", "RequestAdditi
     Check(method.GetCustomAttributes<AuthorizeAttribute>().Any(a => a.Roles == "Owner"), name + " is Owner-only");
     Check(method.GetCustomAttributes<ValidateAntiForgeryTokenAttribute>().Any(), name + " requires anti-forgery");
 }
-var database = "AriesOwnerRegression_" + Guid.NewGuid().ToString("N");
+var retainedSql = args.SequenceEqual(new[] { "--isolated-owner-sql" });
+if (!retainedSql && args.Contains("--isolated-owner-sql"))
+    throw new ArgumentException("--isolated-owner-sql cannot be combined with other options.");
+var database = (retainedSql ? "AriesMagic_IntegrationTest_" : "AriesOwnerRegression_") + Guid.NewGuid().ToString("N");
 var localInstance = Environment.GetEnvironmentVariable("ARIES_TEST_LOCALDB_INSTANCE") ?? "MSSQLLocalDB";
 if (!System.Text.RegularExpressions.Regex.IsMatch(localInstance, "^[A-Za-z][A-Za-z0-9_-]{0,63}$")) throw new Exception("Invalid local test instance name.");
 // Explicit opt-in to the existing local default SQL instance; database name stays disposable and generated.
-var testServer = args.Contains("--local-sql") ? "." : @"(localdb)\" + localInstance;
+var testServer = retainedSql ? @".\MSSQLSERVER01" : args.Contains("--local-sql") ? "." : @"(localdb)\" + localInstance;
 var options = new DbContextOptionsBuilder<ApplicationDbContext>()
     .UseSqlServer("Server=" + testServer + ";Database=" + database + ";Trusted_Connection=True;TrustServerCertificate=True").Options;
 await using var db = new ApplicationDbContext(options);
+var createdIsolatedDatabase = false;
 try
 {
+    if (retainedSql)
+    {
+        // A generated identifier is the only database this mode may create or modify.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(database, @"\AAriesMagic_IntegrationTest_[0-9a-f]{32}\z"))
+            throw new InvalidOperationException("Invalid isolated database name.");
+        var master = new SqlConnectionStringBuilder
+        {
+            DataSource = testServer,
+            InitialCatalog = "master",
+            IntegratedSecurity = true,
+            TrustServerCertificate = true
+        };
+        await using var connection = new SqlConnection(master.ConnectionString);
+        await connection.OpenAsync();
+        await using (var exists = connection.CreateCommand())
+        {
+            exists.CommandText = "SELECT DB_ID(@name)";
+            exists.Parameters.AddWithValue("@name", database);
+            var existingId = await exists.ExecuteScalarAsync();
+            if (existingId is not null and not DBNull)
+                throw new InvalidOperationException("The generated isolated database already exists.");
+        }
+        await using (var create = connection.CreateCommand())
+        {
+            create.CommandText = $"CREATE DATABASE [{database}]";
+            await create.ExecuteNonQueryAsync();
+        }
+        createdIsolatedDatabase = true;
+        Console.WriteLine($"ISOLATED SQL TARGET: server={testServer}; new database={database}; it will be retained.");
+    }
     await db.Database.EnsureCreatedAsync();
     await DeploymentReadinessRegression.ValidateInventoryAsync(db, Check);
     var client = new User { FullName = "Regression Client", Email = "regression@example.test", Role = "Client" };
@@ -82,7 +117,7 @@ try
     var csv = Encoding.UTF8.GetString(export.FileContents);
     Check(csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 3, "CSV uses same booking cohort");
     Check(await reports.ExportCsv(new(2025,2,1), new(2025,1,1), null, null, null, null) is BadRequestObjectResult, "Invalid export range rejected");
-    var payments = new PaymentsController(db, null!, null!, null!, null!, null!, null!, new ConfigurationBuilder().Build(), financials);
+    var payments = new PaymentsController(db, null!, null!, null!, null!, null!, null!, new ConfigurationBuilder().Build(), financials, ScheduleTestDependencies.Lock(db), ScheduleTestDependencies.Distance());
     var http = new DefaultHttpContext();
     payments.ControllerContext = new ControllerContext { HttpContext = http };
     payments.TempData = new TempDataDictionary(http, new EmptyTempData());
@@ -121,7 +156,13 @@ try
 }
 finally
 {
-    await db.Database.EnsureDeletedAsync();
+    if (retainedSql)
+    {
+        if (createdIsolatedDatabase)
+            Console.WriteLine($"RETAINED TEST DATABASE: {database} on {testServer}.");
+    }
+    else
+        await db.Database.EnsureDeletedAsync();
 }
 sealed class EmptyTempData : ITempDataProvider
 {

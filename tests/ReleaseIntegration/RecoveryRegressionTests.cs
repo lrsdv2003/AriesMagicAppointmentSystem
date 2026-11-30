@@ -14,14 +14,16 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 static class RecoveryRegressionTests
 {
-    public static async Task SchemaAsync(string connection,int port,Uri map,string root,Action<bool,string> check)
+    public static async Task SchemaAsync(string connection,int port,Uri map,string root,Action<bool,string> check,bool retainedSql=false)
     {
         var sql=new SqlConnectionStringBuilder(connection);
         var database=sql.InitialCatalog+"_startup";
-        if(!Regex.IsMatch(database,"^AriesReleaseIntegration_[0-9a-f]{32}_startup$"))throw new Exception("Unsafe startup fixture name.");
+        if(!Regex.IsMatch(database,retainedSql ? "^AriesMagic_IntegrationTest_[0-9a-f]{32}_startup$" : "^AriesReleaseIntegration_[0-9a-f]{32}_startup$"))throw new Exception("Unsafe startup fixture name.");
         sql.InitialCatalog="master";
         await using var master=new SqlConnection(sql.ConnectionString);await master.OpenAsync();
+        using(var checkName=new SqlCommand("SELECT DB_ID(@name)",master)) { checkName.Parameters.AddWithValue("@name",database); if(await checkName.ExecuteScalarAsync() is not DBNull)throw new Exception("Startup fixture already exists."); }
         using(var create=new SqlCommand($"CREATE DATABASE [{database}]",master))await create.ExecuteNonQueryAsync();
+        if(retainedSql)Console.WriteLine($"ISOLATED STARTUP DATABASE: {database} on .\\MSSQLSERVER01; it will be retained.");
         sql.InitialCatalog=database;
         await using var db=new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(sql.ConnectionString).Options);
         try {
@@ -39,7 +41,7 @@ static class RecoveryRegressionTests
                 using var client=factory.CreateClient();
                 check((await client.GetAsync("/")).IsSuccessStatusCode,"The same database serves the real homepage after forward migration");
             }
-        } finally {await db.Database.EnsureDeletedAsync();}
+        } finally {if(retainedSql)Console.WriteLine($"RETAINED STARTUP DATABASE: {database} on .\\MSSQLSERVER01.");else await db.Database.EnsureDeletedAsync();}
     }
 
     public static async Task ChatAsync(string connection,Action<bool,string> check)

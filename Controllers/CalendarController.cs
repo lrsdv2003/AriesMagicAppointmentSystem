@@ -15,13 +15,15 @@ namespace AriesMagicAppointmentSystem.Controllers
         private readonly IHistoryService _historyService;
         private readonly ISystemActivityService _activityService;
         private readonly ILogger<CalendarController>? _logger;
+        private readonly IScheduleApplicationLock _scheduleLock;
 
-        public CalendarController(ApplicationDbContext context, IHistoryService historyService, ISystemActivityService activityService, ILogger<CalendarController>? logger = null)
+        public CalendarController(ApplicationDbContext context, IHistoryService historyService, ISystemActivityService activityService, ILogger<CalendarController>? logger = null, IScheduleApplicationLock? scheduleLock = null)
         {
             _context = context;
             _historyService = historyService;
             _activityService = activityService;
             _logger = logger;
+            _scheduleLock = scheduleLock ?? new SqlServerScheduleApplicationLock(context);
         }
 
         /// <summary>
@@ -193,6 +195,10 @@ namespace AriesMagicAppointmentSystem.Controllers
             {
                 await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
                 var start = limitDate.Date;
+                if (!(await _scheduleLock.AcquireAsync(start)).Acquired)
+                    return Conflict(new { success = false, message = "The schedule is temporarily unavailable. Please retry." });
+                if (await HasUnallocatedPaymentClaimAsync(start))
+                    return Conflict(new { success = false, message = "Payment claims are awaiting allocation for this date. Resolve them before changing availability." });
                 var next = start.AddDays(1);
                 // SQL Server update/range locks serialize simultaneous changes for the same date,
                 // including two concurrent attempts to create its first override.
@@ -316,7 +322,7 @@ namespace AriesMagicAppointmentSystem.Controllers
 
             var blockDate = model.BlockDate.Value.Date;
 
-            if (blockDate.Date < DateTime.Today)
+            if (blockDate.Date < DateTime.Today || blockDate.Date == DateTime.MaxValue.Date)
             {
                 return Json(new
                 {
@@ -326,8 +332,12 @@ namespace AriesMagicAppointmentSystem.Controllers
             }
 
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            if (!(await _scheduleLock.AcquireAsync(blockDate)).Acquired)
+                return Conflict(new { success = false, message = "The schedule is temporarily unavailable. Please retry." });
             if(await _context.Bookings.AnyAsync(b=>b.EventDate.Date==blockDate && b.Status==BookingStatus.Confirmed))
                 return Json(new {success=false,message="This date has a confirmed booking. Coordinate an authorized reschedule before blocking it."});
+            if (await HasUnallocatedPaymentClaimAsync(blockDate))
+                return Conflict(new { success = false, message = "Payment claims are awaiting allocation for this date. Resolve them before changing availability." });
 
             var exists = await _context.BlockedDates
                 .AnyAsync(x => x.Date.Date == blockDate.Date);
@@ -381,6 +391,20 @@ namespace AriesMagicAppointmentSystem.Controllers
             }
         }
 
+        // Called only while holding the transaction-owned lock for the date. A
+        // claim also protects adjacent days touched by its turnaround buffer;
+        // changing a calendar setting must not invalidate its active competition.
+        private Task<bool> HasUnallocatedPaymentClaimAsync(DateTime date)
+        {
+            var day = date.Date;
+            var firstRelevantEnd = day.AddHours(-BookingRules.TurnaroundHours);
+            var lastRelevantStart = day.AddDays(1).AddHours(BookingRules.TurnaroundHours);
+            return _context.PaymentPriorityClaims.AsNoTracking().AnyAsync(claim =>
+                claim.Allocation == PaymentClaimAllocation.Pending && claim.Payment.Booking != null &&
+                (claim.Payment.Booking.EventDate.Date == day ||
+                 (claim.Payment.Booking.StartTime < lastRelevantStart && claim.Payment.Booking.EndTime >= firstRelevantEnd)));
+        }
+
         [Authorize(Roles = "Owner")]
         [HttpPost]
         [ValidateAntiForgeryToken]
@@ -395,6 +419,14 @@ namespace AriesMagicAppointmentSystem.Controllers
 
             var reason = blocked.Reason;
             var date = blocked.Date;
+            if (!(await _scheduleLock.AcquireAsync(date)).Acquired)
+                return Conflict(new { success = false, message = "The schedule is temporarily unavailable. Please retry." });
+            await _context.Entry(blocked).ReloadAsync();
+            if (_context.Entry(blocked).State == EntityState.Detached || blocked.Date != date)
+                return Conflict(new { success = false, message = "The date setting changed. Reload and retry." });
+            if (await HasUnallocatedPaymentClaimAsync(date))
+                return Conflict(new { success = false, message = "Payment claims are awaiting allocation for this date. Resolve them before changing availability." });
+            reason = blocked.Reason;
 
             _context.BlockedDates.Remove(blocked);
             await _context.SaveChangesAsync();

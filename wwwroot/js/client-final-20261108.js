@@ -19,12 +19,26 @@ const form=document.getElementById("clientFinalRefundForm");
 const button=form?.querySelector('button[type="submit"]');
 const originalLabel=button?.textContent||"Submit Refund Request";
 let submitting=false;
+let confirmationPending=false, confirmationApproved=false;
 form?.addEventListener("submit",event=>{
  if(submitting){event.preventDefault();return;}
  if(!form.checkValidity())return;
- if(!window.confirm("Submit this eligible refund request for Owner review? Submission does not guarantee approval.")){
-  event.preventDefault();return;
+ if(!confirmationApproved){
+  event.preventDefault();event.stopImmediatePropagation();
+  if(confirmationPending)return;
+  confirmationPending=true;
+  const submitter=event.submitter;
+  const message="Submit this eligible refund request for Owner review? Submission does not guarantee approval.";
+  const ask=window.AriesConfirm?.ask(message,{title:"Submit refund request?",acceptLabel:"Submit request"})??Promise.resolve(window.confirm(message));
+  ask.then(accepted=>{
+   confirmationPending=false;
+   if(!accepted||!form.isConnected)return;
+   confirmationApproved=true;
+   if(submitter&&submitter.form===form)form.requestSubmit(submitter);else form.requestSubmit();
+  });
+  return;
  }
+ confirmationApproved=false;
  submitting=true;
  // Do not disable the active submitter until native submission has started.
  // Disabling it synchronously can cancel an otherwise valid browser POST.
@@ -35,6 +49,7 @@ form?.addEventListener("submit",event=>{
 });
 window.addEventListener("pageshow",()=>{
  submitting=false;
+ confirmationPending=false;confirmationApproved=false;
  if(button){button.disabled=false;button.textContent=originalLabel;}
 });
 

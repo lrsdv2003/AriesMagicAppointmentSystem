@@ -1,0 +1,109 @@
+/* Booking availability modal styles; generated from assets/styles/modules/modals.css. */
+
+/* ========== ORIGINAL: availability-modal.css ========== */
+/* Server-backed booking availability notice; values are rendered by the wizard. */
+body #bookingAvailabilityNotice[open] {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100vw - 28px)) !important;
+  max-width: 720px !important;
+  max-height: min(90vh, 900px) !important;
+  max-height: min(90dvh, 900px) !important;
+  overflow: hidden;
+  padding: 0 !important;
+  border: 1px solid #9c7b44 !important;
+  border-radius: 18px;
+  background: #061627 !important;
+  color: #f6f8fb;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .65);
+}
+body #bookingAvailabilityNotice::backdrop { background: rgba(0, 5, 12, .76); }
+body #bookingAvailabilityNotice .availability-modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 24px;
+  padding: 20px 0;
+  border-bottom: 1px solid #344556;
+  background: transparent;
+}
+.availability-modal-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.availability-modal-brand > i { color: #efbf62; font-size: 1.35rem; }
+.availability-modal-brand strong { display: block; color: #efbf62; font-size: 1.15rem; line-height: 1.3; }
+.availability-modal-brand span { display: block; margin-top: 4px; color: #c4d1df; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; }
+body #bookingAvailabilityNotice .availability-modal-close {
+  display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px;
+  min-width: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: #c4d1df; font-size: 1rem;
+}
+body #bookingAvailabilityNotice .availability-modal-close:hover { background: #19314a; color: #fff; }
+.availability-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px; }
+body #bookingAvailabilityNotice .availability-modal-body h2 { margin: 0 0 14px; color: #f6f8fb; font-size: 1.35rem; line-height: 1.25; font-weight: 700; }
+.availability-modal-summary { display: flex; align-items: flex-start; gap: 12px; padding: 15px; border-radius: 10px; background: #132d46; color: #e4edf6; }
+.availability-modal-summary > i { flex: 0 0 auto; margin-top: 2px; font-size: 1.15rem; }
+.availability-modal-summary p { margin: 0; color: inherit; line-height: 1.5; overflow-wrap: anywhere; }
+.availability-modal-summary #bookingAvailabilityStatus { font-weight: 700; }
+.availability-modal-summary #bookingAvailabilityMessage { margin-top: 4px; font-size: .93rem; }
+.availability-modal-summary[data-state="success"] { background: #123e32; color: #b2f2cf; }
+.availability-modal-summary[data-state="warning"] { background: #4c391b; color: #ffe1a0; }
+.availability-modal-summary[data-state="error"] { background: #4c2027; color: #ffd3d4; }
+#bookingAvailabilityDetails dl { margin: 8px 0 0; }
+#bookingAvailabilityDetails dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; padding: 14px 0; border-bottom: 1px solid #283d50; }
+#bookingAvailabilityDetails dt { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: #c6d7e5; font-size: .92rem; font-weight: 500; }
+#bookingAvailabilityDetails dt i { flex: 0 0 auto; color: #efbf62; }
+#bookingAvailabilityDetails dd { min-width: 0; margin: 0; color: #f6f8fb; font-size: .95rem; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+#bookingAvailabilityDetails .cn-help, #bookingAvailabilityNotice .availability-modal-disclaimer { margin: 14px 0 0; color: #c0cfdd; font-size: .85rem; line-height: 1.55; overflow-wrap: anywhere; }
+body #bookingAvailabilityNotice > .availability-modal-footer { flex: 0 0 auto; display: block; margin: 0; padding: 12px 24px 20px; border-top: 1px solid #283d50; background: #061627; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-button { width: 100%; min-height: 48px; border: 1px solid #edbd61 !important; border-radius: 10px !important; background: #edbd61 !important; color: #101d29 !important; font-weight: 700; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-button:hover { background: #f6d186 !important; }
+body #bookingAvailabilityNotice .availability-modal-footer [hidden] { display: none !important; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-secondary { margin-bottom: 10px; background: transparent !important; color: #f2d18b !important; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-secondary:hover { background: #19314a !important; }
+body #bookingAvailabilityNotice button:focus-visible { outline: 3px solid #fff0b8; outline-offset: 3px; }
+@media (max-width: 540px) {
+  body #bookingAvailabilityNotice[open] { width: calc(100vw - 20px) !important; max-height: 92dvh !important; border-radius: 14px; }
+  body #bookingAvailabilityNotice .availability-modal-header { margin: 0 16px; padding: 15px 0; }
+  .availability-modal-body { padding: 16px; }
+  #bookingAvailabilityDetails dl > div { grid-template-columns: 1fr; gap: 5px; padding: 11px 0; }
+  #bookingAvailabilityDetails dd { padding-left: 26px; text-align: left; }
+  body #bookingAvailabilityNotice > .availability-modal-footer { padding: 10px 16px 16px; }
+}
+
+/* Premium summary: existing dialog shell, distinct presentation only for an eligible result. */
+body #bookingAvailabilityNotice[open] { width: min(570px, calc(100vw - 28px)) !important; background: #091a29 !important; }
+body #bookingAvailabilityNotice::backdrop { backdrop-filter: blur(3px); }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-body h2 { text-align:center; font-size:clamp(1.45rem,3vw,1.85rem); margin: 66px 0 6px; }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-body { position:relative; }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-summary { display:block; text-align:center; padding:0 0 14px; background:transparent; color:#aabac9; }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-summary > i { position:absolute; top:15px; left:50%; transform:translateX(-50%); display:grid; place-items:center; width:58px; height:58px; border:1px solid #aa8544; border-radius:50%; background:#edbd6410; color:#edbd64; font-size:1.65rem; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityStatus { color:#edbd64; text-transform:uppercase; letter-spacing:.09em; font-size:.72rem; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityMessage { margin:6px auto 0; max-width:43ch; font-size:.9rem; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dl { border:1px solid #2a4051; border-radius:12px; padding:0 14px; background:#102333; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dl > div:last-child { border-bottom:0; }
+body #bookingAvailabilityNotice .availability-travel-fee { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; padding:14px; background:#edbd6408; border:1px solid #796039; border-radius:10px; color:#d9e3ec; font-size:.88rem; }
+body #bookingAvailabilityNotice .availability-travel-fee strong { color:#edbd64; font-size:1.5rem; font-variant-numeric:tabular-nums; white-space:nowrap; }
+body #bookingAvailabilityNotice .availability-modal-footer .availability-edit { min-height:42px; margin-top:4px; background:transparent !important; border-color:transparent !important; color:#c4d1df !important; font-weight:500; }
+body #bookingAvailabilityNotice .availability-modal-footer .availability-edit:hover { background:#19314a !important; }
+@media (max-width:540px) { body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dl > div { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:10px; } body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dd { text-align:right; padding-left:0; } body #bookingAvailabilityNotice .availability-travel-fee strong { font-size:1.25rem; } }
+@media (prefers-reduced-motion:no-preference) { body #bookingAvailabilityNotice[open] { animation:ariesAvailabilityEntrance 200ms ease-out both; } }
+@keyframes ariesAvailabilityEntrance { from { opacity:0; transform:translateY(5px) scale(.985); } to { opacity:1; transform:none; } }
+
+/* Compact blocking summary, with stable scroll and wrapping at narrow widths. */
+body #bookingAvailabilityNotice[data-mode="blocking"][open] { width:min(620px,calc(100vw - 28px))!important; }
+body #bookingAvailabilityNotice .availability-modal-body { scrollbar-gutter:stable; min-width:0; }
+body #bookingAvailabilityNotice .availability-modal-summary > div { min-width:0; }
+body #bookingAvailabilityNotice[data-mode="blocking"] #bookingAvailabilityDetails dl > div { padding:10px 0; }
+body #bookingAvailabilityNotice #bookingAvailabilityDetails dt span { min-width:0; overflow-wrap:anywhere; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-button { white-space:normal; overflow-wrap:anywhere; }
+body #bookingAvailabilityNotice .availability-modal-brand > div { min-width:0; overflow-wrap:anywhere; }
+body #bookingAvailabilityNotice .availability-modal-brand > i { flex:none; }
+@media(max-width:540px) {
+  body #bookingAvailabilityNotice[data-mode="blocking"][open] { width:calc(100vw - 20px)!important; }
+  body #bookingAvailabilityNotice .availability-modal-header { padding:12px 0; margin:0 14px; }
+  body #bookingAvailabilityNotice .availability-modal-body { padding:14px; }
+  body #bookingAvailabilityNotice .availability-modal-footer { padding:10px 14px 14px; }
+  body #bookingAvailabilityNotice .availability-travel-fee { flex-wrap:wrap; }
+}

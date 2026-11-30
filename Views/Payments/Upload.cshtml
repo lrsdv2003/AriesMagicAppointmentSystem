@@ -3,6 +3,7 @@
 <link rel="stylesheet" href="~/css/client-form-overrides.css" asp-append-version="true" /><div class="cn-page cn-payment-page r2-payment-wizard">
 <header class="cn-page-heading"><div><p class="cn-kicker">Your booking, your next step</p><h1>Complete your payment.</h1><p>Send your payment, keep your successful receipt, and upload it for Owner verification.</p></div><a asp-controller="Bookings" asp-action="MyBookings" class="cn-button cn-secondary ultra-my-bookings-button"><i class="bi bi-arrow-left" aria-hidden="true"></i> My bookings</a></header>
 <div class="cn-progress"><p class="cn-progress-caption" id="paymentStepCaption">Step 1 of 2 · Payment instructions</p><ol class="cr-steps cr-payment-steps" aria-label="Payment progress"><li class="is-active" aria-current="step"><span>Payment instructions</span></li><li><span>Upload proof</span></li></ol></div>
+<div asp-validation-summary="All" class="cn-error-summary" role="alert" tabindex="-1"></div>
 @if (!Model.Bookings.Any())
 {
     <section class="cn-empty"><h2>No booking is ready for payment.</h2><p>Check your booking for its current status and next steps.</p><a asp-controller="Bookings" asp-action="MyBookings" class="cn-button cn-primary">View my bookings</a></section>
@@ -12,7 +13,6 @@ else
 <form asp-action="Upload" method="post" enctype="multipart/form-data" id="clientPaymentForm" novalidate data-has-errors="@(!ViewData.ModelState.IsValid ? "true" : "false")">
 @Html.AntiForgeryToken()
 <input asp-for="ExpectedLatestPaymentId" type="hidden"/>
-<div asp-validation-summary="All" class="cn-error-summary" role="alert" tabindex="-1"></div>
 <div class="r2-payment-layout"><div class="r2-payment-primary">
 <section class="cn-panel" id="paymentInstructions">
     <div class="cn-panel-heading"><h2 tabindex="-1">Pay, then send your receipt.</h2><p>Owner verification confirms the payment and updates your balance.</p></div>

@@ -50,7 +50,7 @@ static class ThreeRoleSecurityRegression
         var date = DateTime.Today.AddDays(90);
         var client = new User {FullName="Capacity Client", Email="", Role="Client"};
         var package = new Service {Name="Capacity Package", Price=10000, DurationInHours=1};
-        Booking Make(int hour, string status) => new() {Client=client,Service=package,PackageName=package.Name,EventDate=date,StartTime=date.AddHours(hour),EndTime=date.AddHours(hour+1),FinalPrice=10000,Status=status};
+        Booking Make(int hour, string status) => new() {Client=client,Service=package,PackageName=package.Name,EventDate=date,StartTime=date.AddHours(hour),EndTime=date.AddHours(hour+1),FinalPrice=10000,Status=status,VenueLatitude = 14.58125, VenueLongitude = 121.1258, VenueVerificationStatus = VenueLocationPolicy.CustomerConfirmed, TravelFeeStatus = VenueLocationPolicy.Calculated, IsServiceable = true};
         var first=Make(8,BookingStatus.Confirmed);var second=Make(10,BookingStatus.Confirmed);var third=Make(12,BookingStatus.AwaitingVerification);var fourth=Make(14,BookingStatus.AwaitingVerification);
         db.Bookings.AddRange(first,second,third,fourth);
         db.SystemSettings.Add(new SystemSetting {MaxBookingsPerDay=99});
@@ -59,7 +59,7 @@ static class ThreeRoleSecurityRegression
         var fourthPayment=new Payment {Booking=fourth,Amount=2000,Status=PaymentStatus.Pending};
         db.Payments.AddRange(thirdPayment,fourthPayment);await db.SaveChangesAsync();
         var http = new DefaultHttpContext {User=Principal("Owner")};
-        var payments=new PaymentsController(db,null!,null!,null!,null!,null!,new SystemActivityService(db),new ConfigurationBuilder().Build(),new PaymentFinancialService(db)) {
+        var payments=new PaymentsController(db,null!,null!,null!,null!,null!,new SystemActivityService(db),new ConfigurationBuilder().Build(),new PaymentFinancialService(db),ScheduleTestDependencies.Lock(db),ScheduleTestDependencies.Distance()) {
             ControllerContext=new ControllerContext {HttpContext=http},TempData=new TempDataDictionary(http,new EmptyTempData())
         };
         await payments.VerifyConfirmed(thirdPayment.Id, 2000m, null, null);

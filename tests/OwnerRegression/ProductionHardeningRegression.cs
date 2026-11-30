@@ -63,7 +63,7 @@ static class ProductionHardeningRegression
         foreach(var root in new[] { environment.WebRootPath,Path.Combine(environment.WebRootPath,"insecure") })
         {
             var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> { ["PrivateStorage:RootPath"]=root }).Build();
-            var controller=new AriesMagicAppointmentSystem.Controllers.PaymentsController(null!,environment,null!,null!,null!,null!,null!,config,null!);
+            var controller=new AriesMagicAppointmentSystem.Controllers.PaymentsController(null!,environment,null!,null!,null!,null!,null!,config,null!,null!,null!);
             var blocked=false;
             try {method.Invoke(controller,null);}catch(System.Reflection.TargetInvocationException error) when(error.InnerException is InvalidOperationException){blocked=true;}
             check(blocked,"Configured financial proof storage under web root rejected without file operations");

@@ -61,21 +61,29 @@ if (!builder.Environment.IsDevelopment())
         throw new InvalidOperationException("Configure explicit AllowedHosts for production.");
 }
 builder.Services.AddRazorPages();
+builder.Services.AddMemoryCache();
 builder.Services.AddScoped<ContractPdfService>();
 builder.Services.AddScoped<IOcrVerificationService, OcrVerificationService>();
 builder.Services.AddScoped<IPaymentFinancialService, PaymentFinancialService>();
 builder.Services.AddOptions<VenueDistanceOptions>().Bind(builder.Configuration.GetSection("VenueDistance"))
-    .Validate(o => double.IsFinite(o.BaseLatitude) && o.BaseLatitude >= -90 && o.BaseLatitude <= 90
+    .Validate(o => !string.IsNullOrWhiteSpace(o.BaseLocationName)
+        && double.IsFinite(o.BaseLatitude) && o.BaseLatitude >= -90 && o.BaseLatitude <= 90
         && double.IsFinite(o.BaseLongitude) && o.BaseLongitude >= -180 && o.BaseLongitude <= 180
-        && double.IsFinite(o.FreeTravelRadiusKm) && o.FreeTravelRadiusKm >= 0
-        && double.IsFinite(o.ManualReviewDistanceKm) && o.ManualReviewDistanceKm >= o.FreeTravelRadiusKm
-        && double.IsFinite(o.MaximumServiceDistanceKm) && o.MaximumServiceDistanceKm >= o.ManualReviewDistanceKm
-        && double.IsFinite(o.EstimatedTravelSpeedKph) && o.EstimatedTravelSpeedKph > 0 && o.TravelFeePerKm >= 0,
-        "VenueDistance requires valid origin coordinates, ordered nonnegative radii, a positive speed and a nonnegative fee.")
+        && o.FreeServiceMaximumKm >= 0
+        && o.FirstManualReviewMaximumKm > o.FreeServiceMaximumKm
+        && o.SecondManualReviewMaximumKm > o.FirstManualReviewMaximumKm
+        && o.ThirdManualReviewMaximumKm > o.SecondManualReviewMaximumKm
+        && o.NotServiceableFromKm == o.ThirdManualReviewMaximumKm + 1
+        && double.IsFinite(o.EstimatedTravelSpeedKph) && o.EstimatedTravelSpeedKph > 0,
+        "VenueDistance requires a valid base location, strictly ascending fee brackets, an adjacent serviceability limit and a positive estimated speed.")
     .ValidateOnStart();
 builder.Services.AddScoped<IVenueDistanceService, VenueDistanceService>();
-builder.Services.AddHttpClient<IGeocodingService, NominatimGeocodingService>(client => client.Timeout = TimeSpan.FromSeconds(10));
-
+builder.Services.AddScoped<IScheduleApplicationLock, SqlServerScheduleApplicationLock>();
+builder.Services.Configure<GeoapifyOptions>(builder.Configuration.GetSection("Geoapify"));
+if (!string.IsNullOrWhiteSpace(builder.Configuration["Geoapify:ApiKey"]))
+    builder.Services.AddHttpClient<IGeocodingService, GeoapifyGeocodingService>(client => client.Timeout = TimeSpan.FromSeconds(10)).RemoveAllLoggers();
+else
+    builder.Services.AddHttpClient<IGeocodingService, NominatimGeocodingService>(client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 

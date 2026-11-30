@@ -59,6 +59,7 @@ internal static class ReleaseIntegrationRunner
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(cancellationBooking, new Payment { Status = PaymentStatus.Verified }, cancellationTime.AddHours(1)), "Legacy verified records without an immutable UTC timestamp are not assigned a fabricated window");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(new Booking { Status = BookingStatus.Completed }, cancellationPayment, cancellationTime.AddHours(1)), "Completed booking cannot be directly cancelled");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(new Booking { Status = BookingStatus.Confirmed, RefundEligible = true }, cancellationPayment, cancellationTime.AddHours(1)), "Already refund-eligible booking cannot be cancelled again");
+        if(args.SequenceEqual(new[]{"--payment-priority-policy-only"})) { PaymentPriorityPolicyTests.Run(); PaymentCompetitionPlannerTests.Run(); PaymentCompetitionConflictAnalyzerTests.Run(); PaymentCompetitionAllocationPlannerTests.Run(); await OriginalPaymentProofVerifierTests.RunAsync(); return; }
         if(args.SequenceEqual(new[]{"--confirmed-booking-change-policy-only"})) { ConfirmedBookingChangePolicyTests.Run(); return; }
         if(args.SequenceEqual(new[]{"--payment-window-only"})) { await InitialPaymentWindowTests.RunAsync(); return; }
         if(args.SequenceEqual(new[]{"--pro-max-event-fields"})) { ProMaxEventDetailsTests.Run(); return; }
@@ -83,20 +84,37 @@ internal static class ReleaseIntegrationRunner
         if(args.SequenceEqual(new[]{"--manual-ui-preview"})) { await BookingBrowserFixture.RunAsync(manualPreview:true); return; }
         if(args.SequenceEqual(new[]{"--browser-acceptance-host"})) { await BrowserAcceptanceHost.ExecuteAsync(); return; }
         if(args.SequenceEqual(new[]{"--business-browser-host"})) { await BusinessAcceptanceHost.RunAsync(); return; }
+        if(args.SequenceEqual(new[]{"--isolated-business-browser-host"})) { await BusinessAcceptanceHost.RunAsync(retainedSql:true); return; }
         if(args.SequenceEqual(new[]{"--final-ui-browser-host"})) { await BusinessAcceptanceHost.RunAsync(finalUi:true); return; }
         if(args.SequenceEqual(new[]{"--independent-findings"})) { await IndependentFindingsReview.RunAsync(); return; }
+        if(args.SequenceEqual(new[]{"--isolated-http-sql"})) { await IndependentFindingsReview.RunAsync(retainedSql:true); return; }
         if(args.SequenceEqual(new[]{"--reproduce-findings"})) { await IndependentFindingsReview.RunAsync(reproduce:true); return; }
-        if(args.SequenceEqual(new[]{"--location-only"})) { await LocationUpgradeTests.RunAsync(); return; }
+        if(args.SequenceEqual(new[]{"--isolated-schedule-sql"})) { await IsolatedScheduleSqlChecks.RunAsync(); return; }
+        if(args.SequenceEqual(new[]{"--location-only"})) { SchedulingIntegrityTests.Run(); RefundOccupancyTests.Run(); await LocationUpgradeTests.RunAsync(); return; }
         if(args.SequenceEqual(new[]{"--ocr-amount-only"})) { OcrAmountRegressionTests.Run(); return; }
         if(args.SequenceEqual(new[]{"--personnel-only"})) { await PersonnelProvisioningTests.RunAsync(); return; }
         if(args.SequenceEqual(new[]{"--personnel-operator-only"})) { await PersonnelOperatorContractTests.RunAsync(); return; }
-        if(args.Length != 0) throw new ArgumentException("Unknown test mode.");
+        var isolatedVenueOnly = args.SequenceEqual(new[]{"--isolated-venue-only"});
+        var retainedFullSql = isolatedVenueOnly || args.SequenceEqual(new[]{"--isolated-full-sql"});
+        if(args.Length != 0 && !retainedFullSql) throw new ArgumentException("Unknown test mode.");
         Environment.SetEnvironmentVariable("BackgroundJobs__Enabled", "false");
         Environment.SetEnvironmentVariable("Database__InitializeOnStartup", "false");
-        var database = "AriesReleaseIntegration_" + Guid.NewGuid().ToString("N");
+        var database = (retainedFullSql ? "AriesMagic_IntegrationTest_" : "AriesReleaseIntegration_") + Guid.NewGuid().ToString("N");
         var localInstance = Environment.GetEnvironmentVariable("ARIES_TEST_LOCALDB_INSTANCE") ?? "MSSQLLocalDB";
         if (!Regex.IsMatch(localInstance, "^[A-Za-z][A-Za-z0-9_-]{0,63}$")) throw new Exception("Invalid local test instance name.");
-        var connection = Environment.GetEnvironmentVariable("ARIES_TEST_USE_DEFAULT_SQL")=="true"?$"Server=.;Database={database};Integrated Security=True;TrustServerCertificate=True":$"Server=(localdb)\\{localInstance};Database={database};Integrated Security=True;TrustServerCertificate=True";
+        var connection = retainedFullSql ? $"Server=.\\MSSQLSERVER01;Database={database};Integrated Security=True;TrustServerCertificate=True" : Environment.GetEnvironmentVariable("ARIES_TEST_USE_DEFAULT_SQL")=="true"?$"Server=.;Database={database};Integrated Security=True;TrustServerCertificate=True":$"Server=(localdb)\\{localInstance};Database={database};Integrated Security=True;TrustServerCertificate=True";
+        if (retainedFullSql)
+        {
+            if (!Regex.IsMatch(database, "^AriesMagic_IntegrationTest_[0-9a-f]{32}$")) throw new Exception("Unsafe isolated SQL target.");
+            await using var master = new SqlConnection(new SqlConnectionStringBuilder(connection) { InitialCatalog = "master" }.ConnectionString);
+            await master.OpenAsync();
+            using (var check = new SqlCommand("SELECT DB_ID(@name)", master)) {
+                check.Parameters.AddWithValue("@name", database);
+                if (await check.ExecuteScalarAsync() is not DBNull) throw new Exception("Isolated database already exists.");
+            }
+            using (var create = new SqlCommand($"CREATE DATABASE [{database}]", master)) await create.ExecuteNonQueryAsync();
+            Console.WriteLine($"ISOLATED SQL TARGET: server=.\\MSSQLSERVER01; new database={database}; it will be retained.");
+        }
         var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(connection).Options;
         // Native Windows OCR cannot reliably open deeply nested checkout paths.
         var root = Path.Combine(Path.GetTempPath(), database);
@@ -107,15 +125,23 @@ internal static class ReleaseIntegrationRunner
         await using var map = mapBuilder.Build(); map.Urls.Add("http://127.0.0.1:0");
         var mapFails = false;
         map.MapGet("/search", () => mapFails ? Microsoft.AspNetCore.Http.Results.StatusCode(503) : Microsoft.AspNetCore.Http.Results.Json(new[] {
-            new { lat="7.58125",lon="125.1258",display_name="Wrong fixture venue",addresstype="building",place_rank=30 },
-            new { lat="14.58125", lon="121.1258",display_name="Fixture venue",addresstype="building",place_rank=30 }
+            new { lat="7.58125",lon="125.1258",display_name="Wrong fixture venue",addresstype="building",place_rank=30,address=new { country_code="ph" } },
+            new { lat="14.58125", lon="121.1258",display_name="Fixture venue",addresstype="building",place_rank=30,address=new { country_code="ph" } },
+            new { lat="14.90000", lon="121.1258",display_name="Paid fixture venue",addresstype="building",place_rank=30,address=new { country_code="ph" } }
         }));
+        map.MapGet("/reverse", (Microsoft.AspNetCore.Http.HttpRequest request) => mapFails
+            ? Microsoft.AspNetCore.Http.Results.StatusCode(503)
+            : Microsoft.AspNetCore.Http.Results.Json(new {
+                lat=request.Query["lat"].ToString(), lon=request.Query["lon"].ToString(),
+                display_name="Verified synthetic pin", addresstype=request.Query["lat"].ToString().StartsWith("14.701",StringComparison.Ordinal) ? "road" : "building", place_rank=30,
+                address=new { country_code="ph" }
+            }));
         await map.StartAsync();
         var mapUrl = new Uri(map.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
         try
         {
             Check(Environment.Version.Major == 10, "Integration process runs on .NET 10");
-            await RecoveryRegressionTests.SchemaAsync(connection,smtp.Port,mapUrl,root,Check);
+            await RecoveryRegressionTests.SchemaAsync(connection,smtp.Port,mapUrl,root,Check,retainedFullSql);
             await db.Database.MigrateAsync();
             Check(!(await db.Database.GetPendingMigrationsAsync()).Any(), "Entire EF migration chain applies to an empty isolated SQL database");
             var script = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
@@ -145,7 +171,7 @@ internal static class ReleaseIntegrationRunner
             using var staff = await Login(factory,"Staff",passwords["Staff"]);
             using var owner = await Login(factory,"Owner",passwords["Owner"]);
             var otherPassword=Password();
-            var otherUser=new ApplicationUser{UserName="otherclient@example.test",Email="otherclient@example.test",EmailConfirmed=true,FullName="Other isolated Client"};
+            var otherUser=new ApplicationUser{UserName="otherclient@example.test",Email="otherclient@example.test",EmailConfirmed=true,FullName="Other isolated Client",PhoneNumber="09123456789"};
             Check((await users.CreateAsync(otherUser,otherPassword)).Succeeded&&(await users.AddToRoleAsync(otherUser,"Client")).Succeeded,"Provision unrelated Client with generated credentials");
             using var otherClient=await Login(factory,"OtherClient",otherPassword);
             foreach(var pair in new[]{(client,"/Bookings/MyBookings"),(staff,"/Dashboard/Staff"),(owner,"/Dashboard/Owner")})
@@ -153,6 +179,14 @@ internal static class ReleaseIntegrationRunner
             var clientToken=await GetToken(client,"/Account/Login");
             var staffToken=await GetToken(staff,"/Dashboard/Staff");
             var ownerToken=await GetToken(owner,"/Dashboard/Owner");
+            if(isolatedVenueOnly)
+            {
+                var venueToken=await GetToken(otherClient,"/Account/Login");
+                await AutomaticVenueServiceabilityHttpChecks.RunAsync(otherClient,db,venueToken,package.Id,Check,fail=>mapFails=fail);
+                await LegacyVenueAttestationHttpChecks.RunAsync(staff,client,db,staffToken,clientToken,Check);
+                Console.WriteLine("SUCCESS: isolated automatic venue and payment checks passed.");
+                return;
+            }
             await OwnerFinancialQueueStagingChecks.EmptyAsync(owner,staff,client,Check);
             await OwnerCalendarLimitHttpChecks.RunAsync(owner,staff,client,ownerToken,db,Check);
             await OwnerPersonnelAccountsHttpChecks.RunAsync(owner,staff,client,scope.ServiceProvider,db,Check);
@@ -283,6 +317,28 @@ internal static class ReleaseIntegrationRunner
             await db.SaveChangesAsync();
             using(var exactBoundary=await Post(client,$"/Bookings/Cancel",clientToken,("id",booking.Id.ToString())))
                 Check(exactBoundary.StatusCode==HttpStatusCode.Redirect&&await db.Bookings.AnyAsync(b=>b.Id==booking.Id&&b.Status==BookingStatus.Confirmed),"Client cancellation POST is rejected at the exact 24-hour boundary");
+            // Isolated synthetic evidence: a verified payment alone must not bypass a provisional claim.
+            paymentForBoundary.InitialVerificationAtUtc=DateTime.UtcNow.AddHours(-23);
+            await db.SaveChangesAsync();
+            using(var page=await client.GetAsync($"/Bookings/Cancel?id={booking.Id}"))
+                Check(page.StatusCode==HttpStatusCode.OK && (await page.Content.ReadAsStringAsync()).Contains("Cancel Booking"),"Client cancellation GET renders without a mutation transaction");
+            using(var page=await otherClient.GetAsync($"/Bookings/Cancel?id={booking.Id}"))
+                Check(page.StatusCode==HttpStatusCode.NotFound,"Unrelated Client cannot open cancellation form");
+            var claimForCancellation=new PaymentPriorityClaim { PaymentId=payment.Id, ReceiptAcceptedAtUtc=DateTime.UtcNow, AcceptedProofSha256=new string('a',64) };
+            db.PaymentPriorityClaims.Add(claimForCancellation);
+            await db.SaveChangesAsync();
+            using(var page=await client.GetAsync($"/Bookings/Cancel?id={booking.Id}"))
+                Check(page.StatusCode==HttpStatusCode.Redirect,"Unallocated claim blocks cancellation form without throwing");
+            using(var blockedCancel=await Post(client,"/Bookings/Cancel",clientToken,("id",booking.Id.ToString())))
+                Check(blockedCancel.StatusCode==HttpStatusCode.Redirect
+                    && await db.Bookings.AsNoTracking().AnyAsync(b=>b.Id==booking.Id&&b.Status==BookingStatus.Confirmed&&!b.RefundEligible)
+                    && await db.PaymentPriorityClaims.AsNoTracking().AnyAsync(c=>c.PaymentId==payment.Id&&c.Allocation==PaymentClaimAllocation.Pending),"Unallocated claim blocks direct cancellation POST under locks without mutating booking or claim");
+            claimForCancellation.Allocation=PaymentClaimAllocation.Resolution;
+            claimForCancellation.AllocationReason="Synthetic regression resolution";
+            claimForCancellation.AllocatedAtUtc=DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            using(var page=await client.GetAsync($"/Bookings/Cancel?id={booking.Id}"))
+                Check(page.StatusCode==HttpStatusCode.OK && (await page.Content.ReadAsStringAsync()).Contains("Cancel Booking"),"Resolved claim does not block otherwise eligible cancellation form");
             paymentForBoundary.InitialVerificationAtUtc=DateTime.UtcNow.AddHours(-23).AddMinutes(-59);
             await db.SaveChangesAsync();
             using(var cancel=await Post(client,"/Bookings/Cancel",clientToken,("id",booking.Id.ToString()))) Check(cancel.StatusCode==HttpStatusCode.Redirect,"Client cancels within the verified 24-hour window");
@@ -340,6 +396,8 @@ internal static class ReleaseIntegrationRunner
             await ConcurrentRefunds(db,owner,ownerToken,booking.Id);
             await IntegrityChecks(db,booking.Id,payment.Id);
             await FinancialRollback(db,connection,smtp.Port,mapUrl,root,passwords["Owner"],booking,package.Id);
+            await AutomaticVenueServiceabilityHttpChecks.RunAsync(otherClient,db,otherChatToken,package.Id,Check,fail=>mapFails=fail);
+            await LegacyVenueAttestationHttpChecks.RunAsync(staff,client,db,staffToken,clientToken,Check);
             var beforeManual=await db.Bookings.CountAsync();
             mapFails=true;
             var manualFields=bookingFields
@@ -357,9 +415,23 @@ internal static class ReleaseIntegrationRunner
                     ("VenueDirections","Next to the community library")
                 }).ToArray();
             using(var response=await Post(client,"/Bookings/SubmitBooking",clientToken,manualFields))
-                Check(response.StatusCode==HttpStatusCode.Redirect&&await db.Bookings.CountAsync()==beforeManual+1,
-                    "Manual address booking succeeds even during geocoding outage");
-            var manual=await db.Bookings.AsNoTracking().OrderByDescending(b=>b.Id).FirstAsync();
+                Check(await db.Bookings.CountAsync()==beforeManual,
+                    "New manual address request cannot bypass location verification during a geocoding outage");
+            // Historical pending records predate the new rule. Seed an isolated legacy
+            // fixture so Staff resolution and customer consent remain regression-tested.
+            var manualDate=DateTime.Today.AddDays(62);
+            var manual=new Booking {
+                ClientId=booking.ClientId,ApplicationUserId=booking.ApplicationUserId,ServiceId=package.Id,
+                PackageName=package.Name,BasePrice=10000m,FinalPrice=10000m,Status=BookingStatus.Pending,
+                EventDate=manualDate,StartTime=manualDate.AddHours(9),EndTime=manualDate.AddHours(10),
+                EventType="Company Events",Motif="Blue",PaxCount=25,ContactPerson="Fixture Client",
+                ContactNumber="09123456789",PartyVenue="Synthetic events hall, Unit 4 Maple Subdivision, Brgy. San Isidro, Antipolo, Rizal",
+                VenueDirections="Next to the community library",VenueSelectionMethod=VenueLocationPolicy.Manual,
+                VenueVerificationStatus=VenueLocationPolicy.NeedsStaffReview,
+                TravelFeeStatus=VenueLocationPolicy.PendingReview,RequiresManualReview=true,IsServiceable=true
+            };
+            db.Bookings.Add(manual);
+            await db.SaveChangesAsync();
             Check(manual.VenueSelectionMethod==VenueLocationPolicy.Manual && manual.VenueLatitude==null
                 && manual.DistanceKm==null && manual.TravelFee==0m
                 && manual.TravelFeeStatus==VenueLocationPolicy.PendingReview && manual.RequiresManualReview,
@@ -371,14 +443,21 @@ internal static class ReleaseIntegrationRunner
                 Check(blocked.StatusCode==HttpStatusCode.Redirect
                     &&await db.Bookings.AnyAsync(b=>b.Id==manual.Id&&b.Status==BookingStatus.Pending),
                     "Staff cannot approve an unresolved manual location for payment");
-            using(var resolve=await Post(staff,$"/Bookings/ResolveVenue/{manual.Id}",staffToken,
+            using(var forgedFee=await Post(staff,$"/Bookings/ResolveVenue/{manual.Id}",staffToken,
                 ("latitude","14.58125"),("longitude","121.1258"),
                 ("confirmedTravelFee","250.00"),("reviewReason","Confirmed venue with client and adjusted travel charge.")))
+                Check(forgedFee.StatusCode==HttpStatusCode.Redirect &&
+                    await db.Bookings.AsNoTracking().AnyAsync(b=>b.Id==manual.Id && b.TravelFeeStatus==VenueLocationPolicy.PendingReview
+                        && b.TravelFee==0m && b.VenueLatitude==null),
+                    "Forged travel-fee override is rejected without changing the pending quote");
+            using(var resolve=await Post(staff,$"/Bookings/ResolveVenue/{manual.Id}",staffToken,
+                ("latitude","14.58125"),("longitude","121.1258"),
+                ("confirmedTravelFee","0.00"),("reviewReason","Confirmed venue with client and fixed travel charge.")))
                 Check(resolve.StatusCode==HttpStatusCode.Redirect,
-                    "Staff submits a confirmed venue pin and revised travel quote");
+                    "Staff submits a confirmed venue pin with the fixed travel quote");
             var quoted=await db.Bookings.AsNoTracking().SingleAsync(b=>b.Id==manual.Id);
             Check(quoted.TravelFeeStatus==VenueLocationPolicy.AwaitingCustomerAcceptance
-                &&quoted.TravelFee==250m &&quoted.FinalPrice==10250m &&quoted.Status==BookingStatus.Pending
+                &&quoted.TravelFee==0m &&quoted.FinalPrice==10000m &&quoted.Status==BookingStatus.Pending
                 &&quoted.VenueLatitude==14.58125 &&quoted.VenueStaffReviewedAtUtc.HasValue,
                 "Staff resolution updates quote only, without allowing payment or altering event details");
             using(var blocked=await Post(staff,$"/Bookings/Approve/{manual.Id}",staffToken))
@@ -386,7 +465,7 @@ internal static class ReleaseIntegrationRunner
                     await db.Bookings.AnyAsync(b=>b.Id==manual.Id&&b.Status==BookingStatus.Pending),
                     "Staff cannot bypass customer acceptance of revised travel charge");
             using(var unrelated=await Post(otherClient,$"/Bookings/AcceptVenueQuote/{manual.Id}",otherChatToken,
-                ("quotedTotal","10250"),("acceptTravelQuote","true")))
+                ("quotedTotal","10000"),("acceptTravelQuote","true")))
                 Check(unrelated.StatusCode==HttpStatusCode.NotFound,"Unrelated client cannot accept another booking quote");
             using(var stale=await Post(client,$"/Bookings/AcceptVenueQuote/{manual.Id}",clientToken,
                 ("quotedTotal","9999"),("acceptTravelQuote","true")))
@@ -394,7 +473,7 @@ internal static class ReleaseIntegrationRunner
                     await db.Bookings.AnyAsync(b=>b.Id==manual.Id&&b.TravelFeeStatus==VenueLocationPolicy.AwaitingCustomerAcceptance),
                     "Stale/forged travel quote is rejected");
             using(var accept=await Post(client,$"/Bookings/AcceptVenueQuote/{manual.Id}",clientToken,
-                ("quotedTotal","10250"),("acceptTravelQuote","true")))
+                ("quotedTotal","10000"),("acceptTravelQuote","true")))
                 Check(accept.StatusCode==HttpStatusCode.Redirect&&
                     await db.Bookings.AnyAsync(b=>b.Id==manual.Id&&b.TravelFeeStatus==VenueLocationPolicy.Accepted
                         &&b.TravelQuoteAcceptedAtUtc.HasValue),
@@ -419,10 +498,11 @@ internal static class ReleaseIntegrationRunner
                 using var response=await expired.GetAsync("/Bookings/MyBookings");
                 Check(response.StatusCode==HttpStatusCode.Redirect&&response.Headers.Location!.ToString().Contains("Login"),"Expired real Identity ticket is rejected by the application");
             }
-            await RestoreTests(db,connection,database,root,smtp.Port,mapUrl,passwords["Client"]);
-            await IndependentFindingsReview.RunAsync();
-            await File.WriteAllTextAsync(".tmp-owner-build/release-evidence.json",System.Text.Json.JsonSerializer.Serialize(new {
-                CheckedAtUtc=DateTime.UtcNow,Runtime=Environment.Version.ToString(),Checks=checks,SourceData="Synthetic isolated LocalDB",
+            await RestoreTests(db,connection,database,root,smtp.Port,mapUrl,passwords["Client"],retainedFullSql);
+            await IndependentFindingsReview.RunAsync(retainedSql:retainedFullSql);
+            var evidencePath = retainedFullSql ? $".tmp-owner-build/release-evidence-{database}.json" : ".tmp-owner-build/release-evidence.json";
+            await File.WriteAllTextAsync(evidencePath,System.Text.Json.JsonSerializer.Serialize(new {
+                CheckedAtUtc=DateTime.UtcNow,Runtime=Environment.Version.ToString(),Checks=checks,SourceData=retainedFullSql ? "Synthetic isolated SQL Server" : "Synthetic isolated LocalDB",
                 BackupVerified=true,RestoreSeconds=restoreSeconds,NativeOcrVerified=true,EmailTransport="Loopback SMTP, not Google",
                 Authentication="Actual Identity cookies and MVC pipeline via TestServer",AzureTargetSelected=false,ProviderCredentialRevoked=false,
                 ProductionVerified=false,StagingVerified=false,Verdict="NOT READY FOR PRODUCTION"
@@ -432,8 +512,11 @@ internal static class ReleaseIntegrationRunner
         finally
         {
             await map.StopAsync();
-            if(!Regex.IsMatch(database,"^AriesReleaseIntegration_[0-9a-f]{32}$")) throw new Exception("Unsafe cleanup target.");
-            await db.Database.EnsureDeletedAsync();
+            if (retainedFullSql) Console.WriteLine($"RETAINED TEST DATABASE: {database} on .\\MSSQLSERVER01.");
+            else {
+                if(!Regex.IsMatch(database,"^AriesReleaseIntegration_[0-9a-f]{32}$")) throw new Exception("Unsafe cleanup target.");
+                await db.Database.EnsureDeletedAsync();
+            }
         }
     }
 
@@ -510,7 +593,7 @@ internal static class ReleaseIntegrationRunner
     {
         var target=DateTime.Today.AddDays(100);
         Booking Make(DateTime day,int hour) => new(){ClientId=original.ClientId,ApplicationUserId=original.ApplicationUserId,ServiceId=serviceId,
-            EventDate=day,StartTime=day.AddHours(hour),EndTime=day.AddHours(hour+1),Status=BookingStatus.Confirmed,FinalPrice=10000};
+            EventDate=day,StartTime=day.AddHours(hour),EndTime=day.AddHours(hour+1),Status=BookingStatus.Confirmed,FinalPrice=10000,VenueLatitude=14.58125,VenueLongitude=121.1258};
         var first=Make(target,8);var second=Make(target,10);var third=Make(target.AddDays(1),8);var fourth=Make(target.AddDays(2),8);
         db.Bookings.AddRange(first,second,third,fourth);await db.SaveChangesAsync();
         RescheduleRequest Move(Booking b,int hour)=>new(){BookingId=b.Id,OriginalDate=b.EventDate,OriginalStartTime=b.StartTime,OriginalEndTime=b.EndTime,
@@ -553,7 +636,7 @@ internal static class ReleaseIntegrationRunner
     static async Task FinancialRollback(ApplicationDbContext db,string connection,int smtpPort,Uri mapUrl,string root,string password,Booking original,int serviceId)
     {
         var date=DateTime.Today.AddDays(160);
-        var booking=new Booking{ClientId=original.ClientId,ApplicationUserId=original.ApplicationUserId,ServiceId=serviceId,EventDate=date,StartTime=date.AddHours(9),EndTime=date.AddHours(10),FinalPrice=10000,Status=BookingStatus.AwaitingVerification};
+        var booking=new Booking{ClientId=original.ClientId,ApplicationUserId=original.ApplicationUserId,ServiceId=serviceId,EventDate=date,StartTime=date.AddHours(9),EndTime=date.AddHours(10),FinalPrice=10000,Status=BookingStatus.AwaitingVerification,VenueLatitude=14.58125,VenueLongitude=121.1258,VenueVerificationStatus=VenueLocationPolicy.CustomerConfirmed,TravelFeeStatus=VenueLocationPolicy.Calculated};
         var payment=new Payment{Booking=booking,Amount=2000,Status=PaymentStatus.Pending};db.Payments.Add(payment);await db.SaveChangesAsync();
         await using var factory=new ReleaseFactory(connection,smtpPort,mapUrl,root,failVerificationAudit:true);
         using var owner=await Login(factory,"Owner",password);var token=await GetToken(owner,"/Dashboard/Owner");
@@ -565,7 +648,7 @@ internal static class ReleaseIntegrationRunner
             && !await db.BookingTimelines.AnyAsync(x=>x.BookingId==booking.Id&&x.EventType==TimelineEventType.PaymentVerified),"Failed financial transaction leaves no confirmation email or success timeline");
     }
 
-    static async Task RestoreTests(ApplicationDbContext db,string connection,string database,string root,int smtpPort,Uri mapUrl,string clientPassword)
+    static async Task RestoreTests(ApplicationDbContext db,string connection,string database,string root,int smtpPort,Uri mapUrl,string clientPassword,bool retainedFullSql)
     {
         var restored=database+"_restored";
         var master=new SqlConnectionStringBuilder(connection){InitialCatalog="master"}.ConnectionString;
@@ -573,7 +656,7 @@ internal static class ReleaseIntegrationRunner
         // LocalDB runs as the operator; the explicitly opted-in local Windows SQL service does not.
         // Use that instance's existing SQL-owned directories, never change ACLs or service identity.
         var backupRoot=root;var dataRoot=root;var logRoot=root;
-        if(Environment.GetEnvironmentVariable("ARIES_TEST_USE_DEFAULT_SQL")=="true") {
+        if(retainedFullSql || Environment.GetEnvironmentVariable("ARIES_TEST_USE_DEFAULT_SQL")=="true") {
             using var paths=new SqlCommand("SELECT CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultBackupPath')), CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultDataPath')), CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultLogPath'))",sql);
             using var reader=await paths.ExecuteReaderAsync();await reader.ReadAsync();
             backupRoot=reader.GetString(0);dataRoot=reader.GetString(1);logRoot=reader.GetString(2);
@@ -581,6 +664,16 @@ internal static class ReleaseIntegrationRunner
         }
         var backup=Path.Combine(backupRoot,database+"_synthetic.bak");
         async Task Execute(string text,params (string,object)[] values) {using var cmd=new SqlCommand(text,sql){CommandTimeout=120};foreach(var pair in values)cmd.Parameters.AddWithValue(pair.Item1,pair.Item2);await cmd.ExecuteNonQueryAsync();}
+        if (retainedFullSql) {
+            // Ask the SQL service account, which may see files inaccessible to the operator.
+            using var exists = new SqlCommand("EXEC master.dbo.xp_fileexist @path",sql);
+            exists.Parameters.AddWithValue("@path",backup);
+            using var reader = await exists.ExecuteReaderAsync();
+            if (!await reader.ReadAsync() || reader.IsDBNull(0) || Convert.ToInt32(reader.GetValue(0)) != 0
+                || reader.IsDBNull(1) || Convert.ToInt32(reader.GetValue(1)) != 0)
+                throw new Exception("Synthetic backup target cannot be verified as unused.");
+            Console.WriteLine($"SYNTHETIC BACKUP TARGET: {backup}; it will be retained.");
+        }
         await Execute($"BACKUP DATABASE [{database}] TO DISK=@path WITH COPY_ONLY, CHECKSUM",("@path",backup));
         await Execute("RESTORE VERIFYONLY FROM DISK=@path WITH CHECKSUM",("@path",backup));
         var watch=Stopwatch.StartNew();
@@ -624,13 +717,16 @@ internal static class ReleaseIntegrationRunner
                     "Application starts and reads legacy records after the two forward migrations");
             }
             watch.Stop();restoreSeconds=watch.Elapsed.TotalSeconds;Console.WriteLine($"RESTORE EVIDENCE: synthetic source only; CHECKSUM/VERIFYONLY/CHECKDB passed; recovery {restoreSeconds:F2} seconds.");
-            await restoredDb.Database.EnsureDeletedAsync();
+            if (!retainedFullSql) await restoredDb.Database.EnsureDeletedAsync();
         }
         finally {
-            if(!Regex.IsMatch(restored,"^AriesReleaseIntegration_[0-9a-f]{32}_restored$"))throw new Exception("Unsafe restore cleanup target.");
-            await Execute($"IF DB_ID('{restored}') IS NOT NULL BEGIN ALTER DATABASE [{restored}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{restored}]; END");
-            // Delete only this generated synthetic backup; no recursive cleanup or permission edits.
-            try {File.Delete(backup);}catch(UnauthorizedAccessException){Console.WriteLine("Synthetic SQL backup retained in protected SQL-owned backup directory; operator cleanup may be required.");}
+            if (retainedFullSql) Console.WriteLine($"RESTORE TARGET RETAINED IF CREATED: {restored} on .\\MSSQLSERVER01; synthetic backup: {backup}.");
+            else {
+                if(!Regex.IsMatch(restored,"^AriesReleaseIntegration_[0-9a-f]{32}_restored$"))throw new Exception("Unsafe restore cleanup target.");
+                await Execute($"IF DB_ID('{restored}') IS NOT NULL BEGIN ALTER DATABASE [{restored}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{restored}]; END");
+                // Delete only this generated synthetic backup; no recursive cleanup or permission edits.
+                try {File.Delete(backup);}catch(UnauthorizedAccessException){Console.WriteLine("Synthetic SQL backup retained in protected SQL-owned backup directory; operator cleanup may be required.");}
+            }
 
         }
     }

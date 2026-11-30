@@ -51,9 +51,9 @@
         <section class="dashboard-panel staff-detail-section staff-detail-wide" aria-labelledby="venueInfoTitle">
             <h2 id="venueInfoTitle"><i class="bi bi-signpost-split" aria-hidden="true"></i> Venue Travel Overview</h2>
             <div class="booking-venue-overview">
-                <div class="booking-venue-status @(Model.RequiresManualReview ? "venue-awareness-review" : Model.IsServiceable ? "venue-awareness-serviceable" : "venue-awareness-unavailable")">
-                    <i class="bi @(Model.RequiresManualReview ? "bi-exclamation-triangle-fill" : Model.IsServiceable ? "bi-check-circle-fill" : "bi-x-circle-fill")" aria-hidden="true"></i>
-                    <div><span>Venue serviceability</span><strong>@(Model.RequiresManualReview ? "For staff review" : Model.IsServiceable ? "Serviceable" : "Not serviceable")</strong></div>
+                <div class="booking-venue-status @(Model.VenueVerificationStatus == null || Model.RequiresManualReview ? "venue-awareness-review" : Model.IsServiceable ? "venue-awareness-serviceable" : "venue-awareness-unavailable")">
+                    <i class="bi @(Model.VenueVerificationStatus == null || Model.RequiresManualReview ? "bi-exclamation-triangle-fill" : Model.IsServiceable ? "bi-check-circle-fill" : "bi-x-circle-fill")" aria-hidden="true"></i>
+                    <div><span>Venue serviceability</span><strong>@(Model.VenueVerificationStatus == null ? "Location confirmation required" : Model.RequiresManualReview ? "For staff review" : Model.IsServiceable ? "Serviceable" : "Not serviceable")</strong></div>
                 </div>
                 <div class="booking-venue-metrics">
                     <div><span>Distance</span><strong>@(Model.DistanceKm.HasValue ? $"{Model.DistanceKm.Value:N1} km" : "Not available")</strong></div>
@@ -71,19 +71,36 @@
                 @if(Model.TravelFeeStatus == VenueLocationPolicy.PendingReview){<div class="staff-detail-span-2"><strong>Travel fee pending. Do not approve payment or treat the current estimate as final.</strong></div>}
                 @if(Model.TravelFeeStatus == VenueLocationPolicy.AwaitingCustomerAcceptance){<div class="staff-detail-span-2"><strong>Staff quote sent. Await the customer's acceptance before approving payment.</strong></div>}
             </div>
+            @if((User.IsInRole("Staff") || User.IsInRole("Owner")) && Model.VenueVerificationStatus == null
+                && VenueLocationPolicy.CanOpenPayment(Model.TravelFeeStatus) && (Model.Status is BookingStatus.Pending or BookingStatus.AwaitingDownpayment
+                    or BookingStatus.AwaitingVerification or BookingStatus.Confirmed))
+            {
+                <form asp-controller="Bookings" asp-action="ResolveVenue" asp-route-id="@Model.Id" method="post" class="mt-3">
+                    @Html.AntiForgeryToken()
+                    <h3 class="h6">Confirm legacy booking location</h3>
+                    <p class="small">Confirm the event location with the client. The existing booking price, travel fee, payments, and status will not change.</p>
+                    <div class="row g-2">
+                        <div class="col-md-6"><label class="form-label" for="legacyLatitude">Client-confirmed latitude</label><input id="legacyLatitude" name="latitude" class="form-control" type="number" step="any" min="4" max="22.5" value="@(Model.VenueLatitude?.ToString(System.Globalization.CultureInfo.InvariantCulture))" required/></div>
+                        <div class="col-md-6"><label class="form-label" for="legacyLongitude">Client-confirmed longitude</label><input id="legacyLongitude" name="longitude" class="form-control" type="number" step="any" min="116" max="128" value="@(Model.VenueLongitude?.ToString(System.Globalization.CultureInfo.InvariantCulture))" required/></div>
+                        <div class="col-12"><label class="form-label" for="legacyAddress">Client-confirmed venue description</label><input id="legacyAddress" name="correctedAddress" class="form-control" minlength="5" maxlength="500" value="@Model.PartyVenue" required/></div>
+                        <div class="col-12"><label class="form-label" for="legacyReason">How was the location confirmed?</label><textarea id="legacyReason" name="reviewReason" class="form-control" required minlength="10" maxlength="700" rows="2"></textarea></div>
+                        <div class="col-12"><label><input type="checkbox" name="confirmClientLocation" value="true" required/> I confirmed this location and pin with the client.</label></div>
+                    </div>
+                    <button type="submit" class="btn btn-primary mt-2">Confirm location without changing price</button>
+                </form>
+            }
             @if(isPending && (Model.TravelFeeStatus == VenueLocationPolicy.PendingReview ||
                 Model.TravelFeeStatus == VenueLocationPolicy.AwaitingCustomerAcceptance))
             {
                 <form asp-action="ResolveVenue" asp-route-id="@Model.Id" method="post" class="mt-3">
                     @Html.AntiForgeryToken()
                     <h3 class="h6">Resolve the venue and travel quote</h3>
-                    <p class="small">Confirm an actual venue pin and the written address with the customer. The normal service coverage rules are checked on the server. Travel charges cannot be collected before customer acceptance.</p>
+                    <p class="small">Confirm an actual venue pin and the written address with the customer. The server calculates the fixed travel fee from the business location. Travel charges cannot be collected before customer acceptance.</p>
                     <div class="row g-2">
                         <div class="col-md-6"><label class="form-label" for="locationLatitude">Confirmed latitude</label><input id="locationLatitude" name="latitude" class="form-control" type="number" step="any" min="4" max="22.5" value="@Model.VenueLatitude" required/></div>
                         <div class="col-md-6"><label class="form-label" for="locationLongitude">Confirmed longitude</label><input id="locationLongitude" name="longitude" class="form-control" type="number" step="any" min="116" max="128" value="@Model.VenueLongitude" required/></div>
                         <div class="col-12"><label class="form-label" for="locationAddress">Corrected address (optional)</label><input id="locationAddress" name="correctedAddress" class="form-control" maxlength="500" value="@Model.PartyVenue"/></div>
-                        <div class="col-md-6"><label class="form-label" for="manualTravelFee">Confirmed travel fee (₱, optional override)</label><input id="manualTravelFee" name="confirmedTravelFee" type="number" min="0" max="25000" step="0.01" class="form-control" placeholder="Use calculated amount if blank"/></div>
-                        <div class="col-12"><label class="form-label" for="locationReason">Review and correction reason</label><textarea id="locationReason" name="reviewReason" class="form-control" required minlength="10" maxlength="700" rows="2" placeholder="Where did you confirm the exact venue pin and travel fee?"></textarea></div>
+                        <div class="col-12"><label class="form-label" for="locationReason">Review and correction reason</label><textarea id="locationReason" name="reviewReason" class="form-control" required minlength="10" maxlength="700" rows="2" placeholder="Where did you confirm the exact venue pin?"></textarea></div>
                     </div>
                     <button type="submit" class="btn btn-primary mt-2">Submit quote for customer acceptance</button>
                 </form>

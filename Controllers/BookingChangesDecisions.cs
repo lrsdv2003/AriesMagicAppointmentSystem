@@ -15,14 +15,35 @@ public sealed partial class BookingChangesController
     {
         if(!acceptChange||token==Guid.Empty)
             return Deny(id,"Explicit acceptance of the revised event details is required.");
+        // Read the lock footprint before the transaction, then verify it again under the lock.
+        // This avoids holding booking row locks while waiting for the schedule mutex.
+        var actorId=User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var snapshot=await _db.Bookings.AsNoTracking()
+            .Where(b=>b.Id==id&&b.ApplicationUserId==actorId)
+            .Select(b=>new { b.EventDate,b.StartTime,b.EndTime }).FirstOrDefaultAsync();
+        if(snapshot==null)return NotFound();
+        var proposalSnapshot=await ConfirmedBookingChangePolicy.PendingAsync(_db,id);
+        if(proposalSnapshot==null||proposalSnapshot.Token!=token)
+            return Deny(id,"This change proposal is no longer pending.");
+        if(proposalSnapshot.NewEndTime<=snapshot.StartTime||proposalSnapshot.NewEndTime>snapshot.StartTime.AddDays(1))
+            return Deny(id,"The proposed duration is invalid for this schedule.");
+        var oldSlot=new Booking{EventDate=snapshot.EventDate,StartTime=snapshot.StartTime,EndTime=snapshot.EndTime};
+        var newSlot=new Booking{EventDate=snapshot.EventDate,StartTime=snapshot.StartTime,EndTime=proposalSnapshot.NewEndTime};
         await using var tx=await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var scheduleLock=HttpContext.RequestServices.GetRequiredService<IScheduleApplicationLock>();
+        foreach(var date in BookingSchedulePolicy.LockDates(oldSlot).Concat(BookingSchedulePolicy.LockDates(newSlot)).Distinct().OrderBy(d=>d)){
+            var acquired=await scheduleLock.AcquireAsync(date,HttpContext.RequestAborted);
+            if(!acquired.Acquired)return Deny(id,acquired.ErrorMessage??"Schedule is being updated. Please try again.");
+        }
         var booking=await LoadAsync(id);
-        if(booking==null||booking.ApplicationUserId!=User.FindFirstValue(ClaimTypes.NameIdentifier))
+        if(booking==null||booking.ApplicationUserId!=actorId)
             return NotFound();
         var pending=await ConfirmedBookingChangePolicy.PendingAsync(_db,id);
-        if(pending==null||pending.Token!=token)
+        if(pending==null||pending.Token!=token||pending.NewEndTime!=proposalSnapshot.NewEndTime
+           ||booking.EventDate!=snapshot.EventDate||booking.StartTime!=snapshot.StartTime||booking.EndTime!=snapshot.EndTime)
             return Deny(id,"This change proposal is no longer pending.");
-        if(!ConfirmedBookingChangePolicy.MayStart(booking,ManilaNow)
+        if(await PaymentCompetitionMutationGuard.HasUnallocatedClaimAsync(_db,id,HttpContext.RequestAborted)
+            || !ConfirmedBookingChangePolicy.MayStart(booking,ManilaNow)
             || !ConfirmedBookingChangePolicy.OriginalMatches(booking,pending)
             || await HasRefundAsync(id)
             || Paid(booking)!=pending.VerifiedPaymentsAtProposal
@@ -37,13 +58,23 @@ public sealed partial class BookingChangesController
                 ||booking.StartTime.AddHours(service.DurationInHours)!=pending.NewEndTime)
                 return Deny(id,"The package or duration changed after the quote. A fresh proposal is needed.");
         }
-        var route=await CheckRouteAsync(booking,pending.NewEndTime,
-            pending.NewLatitude,pending.NewLongitude,pending.VenueChanged);
-        if(route.Error!=null)return Deny(id,route.Error);
+        var occupancy=BookingSchedulePolicy.ScheduleOccupancy(_db.Bookings.AsNoTracking(),_db.Payments.AsNoTracking());
+        if(await BookingSchedulePolicy.Conflicts(occupancy,booking.Id,booking.StartTime,pending.NewEndTime).AnyAsync())
+            return Deny(id,"The revised event conflicts with a reserved booking, including the required interval.");
+        var peers=await occupancy.Where(b=>b.Id!=booking.Id&&b.EventDate.Date==booking.EventDate.Date).ToListAsync();
+        var proposed=new Booking{Id=booking.Id,EventDate=booking.EventDate,StartTime=booking.StartTime,
+            EndTime=pending.NewEndTime,VenueLatitude=pending.NewLatitude,VenueLongitude=pending.NewLongitude};
+        var travelError=BookingSchedulePolicy.InsertionTravelError(proposed,peers,_distance);
+        if(travelError!=null)return Deny(id,travelError);
+        VenueDistanceResult? quote=null;
+        if(pending.VenueChanged){
+            quote=_distance.Calculate(pending.NewLatitude!.Value,pending.NewLongitude!.Value);
+            if(!quote.IsServiceable)return Deny(id,"Venue is outside the serviceable area.");
+        }
         if(pending.VenueChanged
-           && (route.Quote==null||route.Quote.TravelFee!=pending.NewTravelFee
-               ||route.Quote.ServiceZone!=pending.NewServiceZone
-               ||route.Quote.RequiresManualReview!=pending.NewRequiresManualReview))
+           && (quote==null||quote.TravelFee!=pending.NewTravelFee
+               ||quote.ServiceZone!=pending.NewServiceZone
+               ||quote.RequiresManualReview!=pending.NewRequiresManualReview))
             return Deny(id,"Travel pricing or review requirements changed. Submit a new quote.");
 
         booking.ServiceId=pending.NewServiceId;

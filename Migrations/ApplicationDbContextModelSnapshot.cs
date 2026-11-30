@@ -1110,6 +1110,159 @@ namespace AriesMagicAppointmentSystem.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentCompetitionMember", b =>
+                {
+                    b.Property<Guid>("WindowId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("PaymentId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("JoinedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("WindowId", "PaymentId");
+
+                    b.HasIndex("PaymentId");
+
+                    b.ToTable("PaymentCompetitionMembers");
+                });
+
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentCompetitionWindow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ClosesAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("OpenedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("SeedPaymentId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SeedPaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("State", "ClosesAtUtc");
+
+                    b.ToTable("PaymentCompetitionWindows", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentCompetitionWindow_Dates", "[ClosesAtUtc] > [OpenedAtUtc]");
+
+                            t.HasCheckConstraint("CK_PaymentCompetitionWindow_Resolved", "[State] <> 'Resolved' OR [ResolvedAtUtc] IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_PaymentCompetitionWindow_State", "[State] IN ('Open','AwaitingReview','Resolved')");
+                        });
+                });
+
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentPriorityClaim", b =>
+                {
+                    b.Property<int>("PaymentId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AcceptedProofSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("AcceptedProofStoredPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("AllocatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Allocation")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<string>("AllocationReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Eligibility")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<int>("PolicyVersion")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ReceiptAcceptedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime?>("SubmissionDeadlineUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("SubmissionWindowSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<string>("VerificationSource")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("VerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("VerifiedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("VerifiedReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("VerifiedTransactionAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("PaymentId");
+
+                    b.HasIndex("VerifiedReference")
+                        .IsUnique()
+                        .HasFilter("[VerifiedReference] IS NOT NULL AND [Eligibility] = 'Eligible'");
+
+                    b.HasIndex("Allocation", "Eligibility", "VerifiedTransactionAtUtc", "ReceiptAcceptedAtUtc");
+
+                    b.ToTable("PaymentPriorityClaims", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentClaim_Allocation", "[Allocation] IN ('Pending','Winner','Lost','Resolution')");
+
+                            t.HasCheckConstraint("CK_PaymentClaim_Eligibility", "[Eligibility] IN ('Unresolved','Eligible','Late','Invalid','Duplicate')");
+
+                            t.HasCheckConstraint("CK_PaymentClaim_Evidence", "[Eligibility] NOT IN ('Eligible','Late') OR ([VerifiedTransactionAtUtc] IS NOT NULL AND [SubmissionDeadlineUtc] IS NOT NULL AND [VerifiedAtUtc] IS NOT NULL AND [VerifiedByUserId] IS NOT NULL AND LEN([VerifiedByUserId]) > 0 AND [VerificationSource] IS NOT NULL AND LEN([VerificationSource]) > 0 AND [VerifiedReference] IS NOT NULL AND LEN([VerifiedReference]) > 0 AND [AcceptedProofSha256] IS NOT NULL AND LEN([AcceptedProofSha256]) = 64)");
+
+                            t.HasCheckConstraint("CK_PaymentClaim_OriginalProofKey", "[AcceptedProofStoredPath] IS NULL OR (LEN([AcceptedProofStoredPath]) > 9 AND LEFT([AcceptedProofStoredPath], 9) = N'payments/')");
+
+                            t.HasCheckConstraint("CK_PaymentClaim_Policy", "[PolicyVersion] > 0 AND [SubmissionWindowSeconds] > 0");
+
+                            t.HasCheckConstraint("CK_PaymentClaim_Winner", "[Allocation] <> 'Winner' OR ([Eligibility] = 'Eligible' AND [AllocatedAtUtc] IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentProofRevision", b =>
                 {
                     b.Property<int>("Id")
@@ -1870,6 +2023,47 @@ namespace AriesMagicAppointmentSystem.Migrations
                     b.Navigation("Booking");
                 });
 
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentCompetitionMember", b =>
+                {
+                    b.HasOne("AriesMagicAppointmentSystem.Models.PaymentPriorityClaim", "Claim")
+                        .WithMany("Memberships")
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("AriesMagicAppointmentSystem.Models.PaymentCompetitionWindow", "Window")
+                        .WithMany("Members")
+                        .HasForeignKey("WindowId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Claim");
+
+                    b.Navigation("Window");
+                });
+
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentCompetitionWindow", b =>
+                {
+                    b.HasOne("AriesMagicAppointmentSystem.Models.PaymentPriorityClaim", "SeedClaim")
+                        .WithMany()
+                        .HasForeignKey("SeedPaymentId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("SeedClaim");
+                });
+
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentPriorityClaim", b =>
+                {
+                    b.HasOne("AriesMagicAppointmentSystem.Models.Payment", "Payment")
+                        .WithOne()
+                        .HasForeignKey("AriesMagicAppointmentSystem.Models.PaymentPriorityClaim", "PaymentId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Payment");
+                });
+
             modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentProofRevision", b =>
                 {
                     b.HasOne("AriesMagicAppointmentSystem.Models.Payment", "Payment")
@@ -2011,6 +2205,16 @@ namespace AriesMagicAppointmentSystem.Migrations
                     b.Navigation("OcrVerifications");
 
                     b.Navigation("ProofRevisions");
+                });
+
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentCompetitionWindow", b =>
+                {
+                    b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("AriesMagicAppointmentSystem.Models.PaymentPriorityClaim", b =>
+                {
+                    b.Navigation("Memberships");
                 });
 
             modelBuilder.Entity("AriesMagicAppointmentSystem.Models.RefundRequest", b =>

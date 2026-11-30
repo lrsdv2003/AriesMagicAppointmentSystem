@@ -13902,6 +13902,22 @@ body.client-concierge .ui-badge-danger{background:var(--mc-danger-surface)!impor
 @media(max-width:767px){body.client-concierge .cn-location-intro{float:none;width:100%;max-width:300px;margin:0 0 20px}body.client-concierge .cn-location-intro .cn-performance-photo{display:grid;grid-template-columns:116px minmax(0,1fr);gap:14px;align-items:end}body.client-concierge .cn-location-intro figcaption{margin:0;font-size:12px}body.client-concierge .cn-panel:has(.cn-location-intro) .cn-panel-heading{min-height:0}body.client-concierge .cn-package-story{grid-template-columns:100px minmax(0,1fr);gap:14px}body.client-concierge .cn-package-story figcaption{display:none}body.client-concierge .cn-package-story .cn-kicker{display:none}body.client-concierge .cn-package-story h3{font-size:15px!important;margin-top:0}body.client-concierge .cn-package-story p{font-size:12px;line-height:1.6}body.client-concierge .cn-terms-heading{display:block}body.client-concierge .cn-terms-heading a{margin-top:6px;max-width:none}body.client-concierge .cn-terms-clauses{columns:auto}body.client-concierge .cn-terms-clauses p{font-size:14px;margin-bottom:18px}body.client-concierge .cn-terms-dialog{padding:20px}body.client-concierge .cn-package{padding:18px}body.client-concierge .cn-package:has(input:checked){padding:17px}}
 .cn-payment-options{display:grid;gap:.75rem;margin:1.25rem 0;border:0;padding:0}.cn-payment-options>legend{font-weight:700;margin-bottom:.25rem}.cn-payment-option{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.9rem;padding:1rem 1.1rem;border:1px solid rgba(221,170,85,.35);border-radius:1rem;background:#071c32;cursor:pointer}.cn-payment-option:has(input:checked){border-color:#ddaa55;box-shadow:0 0 0 2px rgba(221,170,85,.16)}.cn-payment-option input{accent-color:#a40629;width:1.1rem;height:1.1rem}.cn-payment-option span{display:grid;gap:.25rem}.cn-payment-option small{color:#bfccd9;line-height:1.45}.cn-payment-option>b{color:#f1cb83;white-space:nowrap}@media(max-width:480px){.cn-payment-option{grid-template-columns:auto minmax(0,1fr);gap:.65rem}.cn-payment-option>b{grid-column:2}}
 
+/* Concierge account menu: override generic light client dropdown skin. */
+body.client-body.client-concierge .r2-concierge-account .r2-concierge-account-menu.dropdown-menu {
+  --bs-dropdown-bg:#0b283c; --bs-dropdown-color:#f3f8fc; --bs-dropdown-link-color:#f3f8fc;
+  background:#0b283c!important; color:#f3f8fc!important; border:1px solid #436782!important;
+  border-radius:12px!important; box-sizing:border-box; min-width:min(230px,calc(100vw - 24px));
+  max-width:calc(100vw - 24px); padding:8px!important; box-shadow:0 16px 40px #0008;
+  max-height:min(65dvh,360px); overflow:auto; z-index:1200;
+}
+body.client-body.client-concierge .r2-concierge-account-menu .dropdown-header { color:#b9d1e3!important; white-space:normal; overflow-wrap:anywhere; padding:8px 10px; }
+body.client-body.client-concierge .r2-concierge-account-menu :is(a,button).dropdown-item { display:flex; align-items:center; gap:10px; min-height:44px; width:100%; box-sizing:border-box; padding:9px 10px!important; border-radius:7px; background:transparent!important; color:#f3f8fc!important; white-space:normal; overflow-wrap:anywhere; text-align:left; opacity:1!important; }
+body.client-body.client-concierge .r2-concierge-account-menu :is(a,button).dropdown-item i { flex:none; color:#edbd64!important; }
+body.client-body.client-concierge .r2-concierge-account-menu :is(a,button).dropdown-item:is(:hover,:focus-visible) { background:#1b4863!important; color:#fff!important; }
+body.client-body.client-concierge .r2-concierge-account-menu .dropdown-item:focus-visible { outline:2px solid #edbd64; outline-offset:-2px; }
+body.client-body.client-concierge .r2-concierge-account-menu .dropdown-divider { border-color:#436782!important; margin:6px 0; opacity:1; }
+body.client-body.client-concierge .r2-concierge-account-menu form { margin:0; }
+
 
 /* ========== ORIGINAL: client-hub.css ========== */
 /* Client workspace composition. Shares Midnight Concierge tokens with focused transactions. */

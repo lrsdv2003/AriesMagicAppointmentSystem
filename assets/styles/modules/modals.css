@@ -1,0 +1,333 @@
+/* ========== CANONICAL: global-modals.css ========== */
+/* Shared presentation for the existing Bootstrap and native dialogs. */
+:root {
+  --aries-modal-bg: #061726;
+  --aries-modal-surface: #102d43;
+  --aries-modal-line: #8b7042;
+  --aries-modal-separator: #33495a;
+  --aries-modal-text: #f6f7f8;
+  --aries-modal-muted: #b8cada;
+  --aries-modal-gold: #e7bc6b;
+  --aries-modal-gold-hover: #f2cb80;
+  --aries-modal-danger: #b93f49;
+}
+
+/* Keep the framework responsible for visibility, backdrop and focus handling. */
+body .modal .modal-content,
+body:is(.internal-ui,.client-body) .modal .modal-content,
+body .comm-modal,
+body:is(.internal-ui,.client-body) .comm-modal,
+body dialog.cn-terms-dialog,
+body.client-concierge dialog.cn-terms-dialog,
+body dialog#cancellationConfirmation,
+body dialog#staffCancellationConfirmation,
+body dialog.wg-viewer,
+body dialog.wa-gallery-dialog,
+body dialog.cx-gallery-dialog,
+body dialog.aries-confirm-dialog {
+  color: var(--aries-modal-text) !important;
+  background: var(--aries-modal-bg) !important;
+  border: 1px solid var(--aries-modal-line) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 24px 70px rgb(0 0 0 / .55) !important;
+}
+
+body .modal .modal-content,
+body .comm-modal {
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+body .modal-dialog-scrollable .modal-content { overflow: hidden; }
+body .modal-dialog-scrollable .modal-content > form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+body .modal-dialog-scrollable .modal-body { overflow-y: auto; }
+body .modal-backdrop.show { opacity: .76; }
+body dialog.cn-terms-dialog::backdrop,
+body dialog#cancellationConfirmation::backdrop,
+body dialog#staffCancellationConfirmation::backdrop,
+body dialog.wg-viewer::backdrop,
+body dialog.wa-gallery-dialog::backdrop,
+body dialog.cx-gallery-dialog::backdrop,
+body dialog.aries-confirm-dialog::backdrop { background: rgb(0 6 14 / .76); }
+
+body .modal .modal-header,
+body .modal .modal-footer,
+body:is(.internal-ui,.client-body) .modal .modal-header,
+body:is(.internal-ui,.client-body) .modal .modal-footer {
+  position: sticky;
+  z-index: 2;
+  flex-shrink: 0;
+  gap: .75rem;
+  color: var(--aries-modal-text) !important;
+  background: var(--aries-modal-bg) !important;
+  border-color: var(--aries-modal-separator) !important;
+}
+body .modal .modal-header { top: 0; padding: 1.2rem 1.35rem; }
+body .modal .modal-footer { bottom: 0; padding: 1rem 1.35rem; }
+body .modal .modal-body { color: var(--aries-modal-text) !important; padding: 1.25rem 1.35rem; }
+body .modal .modal-title,
+body .modal .modal-header h1,
+body .modal .modal-header h2,
+body .modal .modal-header h3 { color: var(--aries-modal-text) !important; font-weight: 700; line-height: 1.3; }
+body .modal .modal-body > p,
+body .modal .modal-body > form > p,
+body .modal .form-label,
+body .modal .form-check-label { color: var(--aries-modal-text) !important; }
+body .modal .text-muted,
+body .modal .form-text,
+body .modal .owner-card-note { color: var(--aries-modal-muted) !important; }
+body .modal .btn-close { filter: invert(1) grayscale(1); opacity: .8; }
+body .modal .btn-close:hover { opacity: 1; }
+
+/* Controls are scoped to dialogs; map and proof content retain their own layout. */
+body .modal :is(.form-control,.form-select),
+body .comm-modal :is(.form-control,.form-select),
+body dialog.cn-terms-dialog :is(.form-control,.form-select) {
+  color: var(--aries-modal-text) !important;
+  background-color: #0d283d !important;
+  border-color: #607587 !important;
+  color-scheme: dark;
+}
+body .modal .form-select,
+body .comm-modal .form-select,
+body dialog.cn-terms-dialog .form-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23c8d6e1' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E") !important;
+}
+body .modal :is(.form-control,.form-select)::placeholder,
+body .comm-modal :is(.form-control,.form-select)::placeholder { color: #a4b7c5 !important; opacity: 1; }
+body .modal :is(.form-control,.form-select):focus,
+body .comm-modal :is(.form-control,.form-select):focus,
+body dialog.cn-terms-dialog :is(.form-control,.form-select):focus {
+  border-color: var(--aries-modal-gold) !important;
+  box-shadow: 0 0 0 .2rem rgb(231 188 107 / .25) !important;
+}
+body .modal .form-check-input:checked,
+body dialog.cn-terms-dialog input:checked { accent-color: var(--aries-modal-gold); }
+
+body :is(.modal,.comm-modal,dialog.cn-terms-dialog,dialog#cancellationConfirmation,dialog#staffCancellationConfirmation,dialog.aries-confirm-dialog) :is(button,a,input,select,textarea):focus-visible {
+  outline: 3px solid #f4cd7e !important;
+  outline-offset: 3px;
+}
+body .modal :is(.btn-primary,.btn-success),
+body.internal-ui.midnight-workspace .modal :is(.btn-primary,.btn-success),
+body.client-body.client-concierge .modal :is(.btn-primary,.btn-success),
+body .comm-modal :is(.btn-primary,.btn-success),
+body dialog.cn-terms-dialog :is(.cn-primary,.btn-primary),
+body dialog.aries-confirm-dialog .aries-confirm-accept {
+  background: var(--aries-modal-gold) !important;
+  border-color: var(--aries-modal-gold) !important;
+  color: #071827 !important;
+  font-weight: 700;
+}
+body .modal :is(.btn-primary,.btn-success):hover,
+body.internal-ui.midnight-workspace .modal :is(.btn-primary,.btn-success):hover,
+body.client-body.client-concierge .modal :is(.btn-primary,.btn-success):hover,
+body .comm-modal :is(.btn-primary,.btn-success):hover,
+body dialog.cn-terms-dialog :is(.cn-primary,.btn-primary):hover,
+body dialog.aries-confirm-dialog .aries-confirm-accept:hover {
+  background: var(--aries-modal-gold-hover) !important;
+  border-color: var(--aries-modal-gold-hover) !important;
+}
+body .modal :is(.btn-secondary,.btn-outline-secondary,.btn-outline-primary),
+body .comm-modal :is(.btn-secondary,.btn-outline-secondary),
+body dialog.cn-terms-dialog :is(.cn-secondary,.btn-outline-secondary),
+body dialog#cancellationConfirmation .btn-outline-secondary,
+body dialog#staffCancellationConfirmation .btn-outline-secondary,
+body dialog.aries-confirm-dialog .aries-confirm-cancel {
+  background: transparent !important;
+  border-color: #8193a1 !important;
+  color: var(--aries-modal-text) !important;
+}
+body .modal :is(.btn-secondary,.btn-outline-secondary,.btn-outline-primary):hover,
+body .comm-modal :is(.btn-secondary,.btn-outline-secondary):hover,
+body dialog.cn-terms-dialog :is(.cn-secondary,.btn-outline-secondary):hover,
+body dialog.aries-confirm-dialog .aries-confirm-cancel:hover { background: #1b3b50 !important; }
+body .modal :is(.btn-danger,.btn-outline-danger),
+body.internal-ui.midnight-workspace .modal :is(.btn-danger,.btn-outline-danger),
+body.client-body.client-concierge .modal :is(.btn-danger,.btn-outline-danger),
+body .comm-modal :is(.btn-danger,.btn-outline-danger),
+body dialog#cancellationConfirmation .btn-danger,
+body dialog#staffCancellationConfirmation .btn-danger,
+body dialog.aries-confirm-dialog.is-destructive .aries-confirm-accept {
+  color: #fff !important;
+  background: var(--aries-modal-danger) !important;
+  border-color: var(--aries-modal-danger) !important;
+}
+body .modal :is(.btn-danger,.btn-outline-danger):hover,
+body .comm-modal :is(.btn-danger,.btn-outline-danger):hover,
+body dialog#cancellationConfirmation .btn-danger:hover,
+body dialog#staffCancellationConfirmation .btn-danger:hover,
+body dialog.aries-confirm-dialog.is-destructive .aries-confirm-accept:hover {
+  background: #d24c56 !important;
+  border-color: #d24c56 !important;
+}
+body :is(.modal,.comm-modal,dialog.cn-terms-dialog,dialog.aries-confirm-dialog) :is(button,.btn):active:not(:disabled) { transform: translateY(1px); }
+body :is(.modal,.comm-modal,dialog.cn-terms-dialog,dialog.aries-confirm-dialog) :is(button,.btn):disabled { opacity: .55; cursor: not-allowed; }
+
+/* Common information cards formerly designed for a light modal surface. */
+body .modal :is(.staff-preview-grid > div,.reschedule-modal-schedule,.owner-confirm-impact,.owner-cancel-details) {
+  background: var(--aries-modal-surface) !important;
+  border-color: #466176 !important;
+  color: var(--aries-modal-text) !important;
+}
+body .modal :is(.staff-preview-grid > div,.reschedule-modal-schedule,.owner-confirm-impact,.owner-cancel-details) :is(strong,span,dt,dd) {
+  color: var(--aries-modal-text) !important;
+  overflow-wrap: anywhere;
+}
+
+/* Native dialogs without Bootstrap markup. Never apply this to the workspace drawer. */
+body dialog.cn-terms-dialog,
+body dialog#cancellationConfirmation,
+body dialog#staffCancellationConfirmation,
+body dialog.aries-confirm-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 1.35rem;
+}
+body dialog.cn-terms-dialog header,
+body dialog.aries-confirm-dialog .aries-confirm-header {
+  color: var(--aries-modal-text) !important;
+  background: var(--aries-modal-bg) !important;
+  border-bottom: 1px solid var(--aries-modal-separator) !important;
+}
+body dialog.cn-terms-dialog header { position: sticky; top: 0; z-index: 2; }
+body.client-concierge dialog.cn-booking-notice-dialog:not(#bookingAvailabilityNotice) > p { padding: 0 1.35rem; }
+body dialog.aries-confirm-dialog .aries-confirm-header { padding: 0 0 .9rem; margin: 0 0 1rem; }
+body dialog.aries-confirm-dialog .aries-confirm-header h2 { margin: 0; font-size: 1.2rem; }
+body dialog.aries-confirm-dialog .aries-confirm-body { line-height: 1.6; }
+body dialog.cn-terms-dialog > .cn-actions { position: sticky; bottom: 0; z-index: 1; background: var(--aries-modal-bg); }
+body dialog.cn-terms-dialog :is(h2,h3,legend),
+body dialog#cancellationConfirmation h2,
+body dialog#staffCancellationConfirmation h2,
+body dialog.aries-confirm-dialog :is(h2,h3) { color: var(--aries-modal-text) !important; }
+body dialog.cn-terms-dialog :is(p,label,legend),
+body dialog#cancellationConfirmation p,
+body dialog#staffCancellationConfirmation p,
+body dialog.aries-confirm-dialog p { color: var(--aries-modal-text); }
+body dialog.aries-confirm-dialog .aries-confirm-actions { display: flex; justify-content: flex-end; gap: .65rem; flex-wrap: wrap; }
+body dialog.aries-confirm-dialog :is(.aries-confirm-cancel,.aries-confirm-accept) { min-height: 44px; border-radius: 9px; padding: .65rem 1.1rem; border-style: solid; border-width: 1px; }
+
+@media (max-width: 600px) {
+  body .modal .modal-dialog { margin: .75rem; }
+  body .modal .modal-content { max-height: calc(100dvh - 1.5rem); }
+  body .modal :is(.modal-header,.modal-body,.modal-footer) { padding: 1rem; }
+  body .modal .modal-footer > * { min-height: 42px; }
+  body dialog.cn-terms-dialog,
+  body dialog#cancellationConfirmation,
+  body dialog#staffCancellationConfirmation,
+  body dialog.aries-confirm-dialog { max-width: calc(100vw - 1.5rem); max-height: calc(100dvh - 1.5rem); }
+  body dialog.aries-confirm-dialog .aries-confirm-actions > * { flex: 1 1 100%; }
+}
+
+/* ========== CANONICAL: availability-modal.css ========== */
+/* Server-backed booking availability notice; values are rendered by the wizard. */
+body #bookingAvailabilityNotice[open] {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100vw - 28px)) !important;
+  max-width: 720px !important;
+  max-height: min(90vh, 900px) !important;
+  max-height: min(90dvh, 900px) !important;
+  overflow: hidden;
+  padding: 0 !important;
+  border: 1px solid #9c7b44 !important;
+  border-radius: 18px;
+  background: #061627 !important;
+  color: #f6f8fb;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .65);
+}
+body #bookingAvailabilityNotice::backdrop { background: rgba(0, 5, 12, .76); }
+body #bookingAvailabilityNotice .availability-modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 24px;
+  padding: 20px 0;
+  border-bottom: 1px solid #344556;
+  background: transparent;
+}
+.availability-modal-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.availability-modal-brand > i { color: #efbf62; font-size: 1.35rem; }
+.availability-modal-brand strong { display: block; color: #efbf62; font-size: 1.15rem; line-height: 1.3; }
+.availability-modal-brand span { display: block; margin-top: 4px; color: #c4d1df; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; }
+body #bookingAvailabilityNotice .availability-modal-close {
+  display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px;
+  min-width: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: #c4d1df; font-size: 1rem;
+}
+body #bookingAvailabilityNotice .availability-modal-close:hover { background: #19314a; color: #fff; }
+.availability-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px; }
+body #bookingAvailabilityNotice .availability-modal-body h2 { margin: 0 0 14px; color: #f6f8fb; font-size: 1.35rem; line-height: 1.25; font-weight: 700; }
+.availability-modal-summary { display: flex; align-items: flex-start; gap: 12px; padding: 15px; border-radius: 10px; background: #132d46; color: #e4edf6; }
+.availability-modal-summary > i { flex: 0 0 auto; margin-top: 2px; font-size: 1.15rem; }
+.availability-modal-summary p { margin: 0; color: inherit; line-height: 1.5; overflow-wrap: anywhere; }
+.availability-modal-summary #bookingAvailabilityStatus { font-weight: 700; }
+.availability-modal-summary #bookingAvailabilityMessage { margin-top: 4px; font-size: .93rem; }
+.availability-modal-summary[data-state="success"] { background: #123e32; color: #b2f2cf; }
+.availability-modal-summary[data-state="warning"] { background: #4c391b; color: #ffe1a0; }
+.availability-modal-summary[data-state="error"] { background: #4c2027; color: #ffd3d4; }
+#bookingAvailabilityDetails dl { margin: 8px 0 0; }
+#bookingAvailabilityDetails dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; padding: 14px 0; border-bottom: 1px solid #283d50; }
+#bookingAvailabilityDetails dt { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: #c6d7e5; font-size: .92rem; font-weight: 500; }
+#bookingAvailabilityDetails dt i { flex: 0 0 auto; color: #efbf62; }
+#bookingAvailabilityDetails dd { min-width: 0; margin: 0; color: #f6f8fb; font-size: .95rem; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+#bookingAvailabilityDetails .cn-help, #bookingAvailabilityNotice .availability-modal-disclaimer { margin: 14px 0 0; color: #c0cfdd; font-size: .85rem; line-height: 1.55; overflow-wrap: anywhere; }
+body #bookingAvailabilityNotice > .availability-modal-footer { flex: 0 0 auto; display: block; margin: 0; padding: 12px 24px 20px; border-top: 1px solid #283d50; background: #061627; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-button { width: 100%; min-height: 48px; border: 1px solid #edbd61 !important; border-radius: 10px !important; background: #edbd61 !important; color: #101d29 !important; font-weight: 700; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-button:hover { background: #f6d186 !important; }
+body #bookingAvailabilityNotice .availability-modal-footer [hidden] { display: none !important; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-secondary { margin-bottom: 10px; background: transparent !important; color: #f2d18b !important; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-secondary:hover { background: #19314a !important; }
+body #bookingAvailabilityNotice button:focus-visible { outline: 3px solid #fff0b8; outline-offset: 3px; }
+@media (max-width: 540px) {
+  body #bookingAvailabilityNotice[open] { width: calc(100vw - 20px) !important; max-height: 92dvh !important; border-radius: 14px; }
+  body #bookingAvailabilityNotice .availability-modal-header { margin: 0 16px; padding: 15px 0; }
+  .availability-modal-body { padding: 16px; }
+  #bookingAvailabilityDetails dl > div { grid-template-columns: 1fr; gap: 5px; padding: 11px 0; }
+  #bookingAvailabilityDetails dd { padding-left: 26px; text-align: left; }
+  body #bookingAvailabilityNotice > .availability-modal-footer { padding: 10px 16px 16px; }
+}
+
+/* Premium summary: existing dialog shell, distinct presentation only for an eligible result. */
+body #bookingAvailabilityNotice[open] { width: min(570px, calc(100vw - 28px)) !important; background: #091a29 !important; }
+body #bookingAvailabilityNotice::backdrop { backdrop-filter: blur(3px); }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-body h2 { text-align:center; font-size:clamp(1.45rem,3vw,1.85rem); margin: 66px 0 6px; }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-body { position:relative; }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-summary { display:block; text-align:center; padding:0 0 14px; background:transparent; color:#aabac9; }
+body #bookingAvailabilityNotice[data-mode="summary"] .availability-modal-summary > i { position:absolute; top:15px; left:50%; transform:translateX(-50%); display:grid; place-items:center; width:58px; height:58px; border:1px solid #aa8544; border-radius:50%; background:#edbd6410; color:#edbd64; font-size:1.65rem; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityStatus { color:#edbd64; text-transform:uppercase; letter-spacing:.09em; font-size:.72rem; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityMessage { margin:6px auto 0; max-width:43ch; font-size:.9rem; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dl { border:1px solid #2a4051; border-radius:12px; padding:0 14px; background:#102333; }
+body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dl > div:last-child { border-bottom:0; }
+body #bookingAvailabilityNotice .availability-travel-fee { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; padding:14px; background:#edbd6408; border:1px solid #796039; border-radius:10px; color:#d9e3ec; font-size:.88rem; }
+body #bookingAvailabilityNotice .availability-travel-fee strong { color:#edbd64; font-size:1.5rem; font-variant-numeric:tabular-nums; white-space:nowrap; }
+body #bookingAvailabilityNotice .availability-modal-footer .availability-edit { min-height:42px; margin-top:4px; background:transparent !important; border-color:transparent !important; color:#c4d1df !important; font-weight:500; }
+body #bookingAvailabilityNotice .availability-modal-footer .availability-edit:hover { background:#19314a !important; }
+@media (max-width:540px) { body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dl > div { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:10px; } body #bookingAvailabilityNotice[data-mode="summary"] #bookingAvailabilityDetails dd { text-align:right; padding-left:0; } body #bookingAvailabilityNotice .availability-travel-fee strong { font-size:1.25rem; } }
+@media (prefers-reduced-motion:no-preference) { body #bookingAvailabilityNotice[open] { animation:ariesAvailabilityEntrance 200ms ease-out both; } }
+@keyframes ariesAvailabilityEntrance { from { opacity:0; transform:translateY(5px) scale(.985); } to { opacity:1; transform:none; } }
+
+/* Compact blocking summary, with stable scroll and wrapping at narrow widths. */
+body #bookingAvailabilityNotice[data-mode="blocking"][open] { width:min(620px,calc(100vw - 28px))!important; }
+body #bookingAvailabilityNotice .availability-modal-body { scrollbar-gutter:stable; min-width:0; }
+body #bookingAvailabilityNotice .availability-modal-summary > div { min-width:0; }
+body #bookingAvailabilityNotice[data-mode="blocking"] #bookingAvailabilityDetails dl > div { padding:10px 0; }
+body #bookingAvailabilityNotice #bookingAvailabilityDetails dt span { min-width:0; overflow-wrap:anywhere; }
+body #bookingAvailabilityNotice .availability-modal-footer .cn-button { white-space:normal; overflow-wrap:anywhere; }
+body #bookingAvailabilityNotice .availability-modal-brand > div { min-width:0; overflow-wrap:anywhere; }
+body #bookingAvailabilityNotice .availability-modal-brand > i { flex:none; }
+@media(max-width:540px) {
+  body #bookingAvailabilityNotice[data-mode="blocking"][open] { width:calc(100vw - 20px)!important; }
+  body #bookingAvailabilityNotice .availability-modal-header { padding:12px 0; margin:0 14px; }
+  body #bookingAvailabilityNotice .availability-modal-body { padding:14px; }
+  body #bookingAvailabilityNotice .availability-modal-footer { padding:10px 14px 14px; }
+  body #bookingAvailabilityNotice .availability-travel-fee { flex-wrap:wrap; }
+}

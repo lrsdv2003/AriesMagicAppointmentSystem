@@ -66,6 +66,14 @@
 <div class="cn-detail-layout">
 <section class="cn-event"><div class="cn-event-head"><div><span class="cn-reference">Your experience</span><h2>@Model.PackageName</h2></div><partial name="_StatusBadge" model="@(scheduleUnavailable ? "Schedule unavailable" : ClientBookingPresentation.Status(Model.Status))"/></div>
 <dl class="cn-facts"><div><dt>Event date</dt><dd>@Model.EventDate.ToString("dddd, MMMM d, yyyy")</dd></div><div><dt>Time</dt><dd>@Model.StartTime.ToString("h:mm tt")–@Model.EndTime.ToString("h:mm tt") @if(Model.EndTime.Date!=Model.StartTime.Date){<span>(@Model.EndTime.ToString("MMM d"))</span>}</dd></div><div><dt>Venue</dt><dd>@Model.PartyVenue</dd></div></dl>
+@if (Model.VenueVerificationStatus == null && VenueLocationPolicy.CanOpenPayment(Model.TravelFeeStatus)
+    && (Model.Status is BookingStatus.Pending or BookingStatus.AwaitingDownpayment or BookingStatus.AwaitingVerification or BookingStatus.Confirmed))
+{
+    <section class="cn-notice client-location-review-notice is-review-pending" role="status">
+        <div class="client-location-review-title"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i><strong>Confirm your event location</strong></div>
+        <p>Contact Staff to confirm the event address and map pin. Your existing price and payment records will not change when your location is confirmed.</p>
+    </section>
+}
 @if(travelPending){
 <section class="cn-notice client-location-review-notice @(Model.TravelFeeStatus == VenueLocationPolicy.PendingReview ? "is-review-pending" : "is-quote-awaiting")" role="status">
     <div class="client-location-review-title"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i><strong>@(Model.TravelFeeStatus == VenueLocationPolicy.PendingReview ? "Location Needs Staff Review" : "Revised Travel Quote Awaits Your Acceptance")</strong></div>

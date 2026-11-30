@@ -62,6 +62,7 @@
   const refund = document.querySelector(".client-refund-fields")?.closest("form");
   if (refund) {
     let approved = false;
+    let confirmationPending = false;
     refund.addEventListener("submit", event => {
       if (approved) return;
       event.preventDefault();
@@ -72,9 +73,18 @@
       const message = "Submit a refund request for " + selected
         + "?\n\nRefund destination: GCash account " + (name || "provided on this form")
         + ".\n\nThis is a request for Owner review, not an automatic refund.";
-      if (!window.confirm(message)) return;
-      approved = true;
-      refund.requestSubmit();
+      if (confirmationPending) return;
+      confirmationPending = true;
+      const submitter = event.submitter;
+      const ask = window.AriesConfirm?.ask(message, { title: "Review refund request", acceptLabel: "Continue" })
+        ?? Promise.resolve(window.confirm(message));
+      ask.then(accepted => {
+        confirmationPending = false;
+        if (!accepted || !refund.isConnected) return;
+        approved = true;
+        if (submitter && submitter.form === refund) refund.requestSubmit(submitter);
+        else refund.requestSubmit();
+      });
     }, true);
   }
 })();

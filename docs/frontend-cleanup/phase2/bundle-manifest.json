@@ -1,7 +1,9 @@
 {
   "OriginalCount": 41,
-  "OptimizedCount": 13,
+  "OptimizedCount": 15,
   "BundleMap": {
+    "global-modals.css": ["global-modals.css"],
+    "availability-modal.css": ["availability-modal.css"],
     "site.css": [
       "site.css",
       "tokens.css",

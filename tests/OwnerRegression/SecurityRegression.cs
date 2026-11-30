@@ -30,7 +30,7 @@ static class SecurityRegression
         await db.SaveChangesAsync();
         var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, "fixture-owner"), new Claim(ClaimTypes.Role, "Owner")], "Fixture")) };
-        var controller = new PaymentsController(db, null!, null!, null!, null!, null!, new SystemActivityService(db), new ConfigurationBuilder().Build(), new PaymentFinancialService(db))
+        var controller = new PaymentsController(db, null!, null!, null!, null!, null!, new SystemActivityService(db), new ConfigurationBuilder().Build(), new PaymentFinancialService(db), ScheduleTestDependencies.Lock(db), ScheduleTestDependencies.Distance())
         {
             ControllerContext = new ControllerContext { HttpContext = http },
             TempData = new TempDataDictionary(http, new EmptyTempData())
@@ -58,7 +58,8 @@ static class SecurityRegression
         var client = new User { FullName = "Concurrency fixture", Email = "", Role = "Client" };
         var package = await db.Services.FirstAsync();
         Booking Event(int hour, string status) => new() { Client = client, Service = package, EventDate = date,
-            StartTime = date.AddHours(hour), EndTime = date.AddHours(hour + 1), FinalPrice = 10000, Status = status };
+            StartTime = date.AddHours(hour), EndTime = date.AddHours(hour + 1), FinalPrice = 10000, Status = status,
+            VenueLatitude = 14.58125, VenueLongitude = 121.1258, VenueVerificationStatus = VenueLocationPolicy.CustomerConfirmed, TravelFeeStatus = VenueLocationPolicy.Calculated, IsServiceable = true };
         var a = Event(8, BookingStatus.Confirmed);
         var b = Event(10, BookingStatus.Confirmed);
         var c = Event(12, BookingStatus.AwaitingVerification);
@@ -78,7 +79,7 @@ static class SecurityRegression
         {
             await using var connection = new ApplicationDbContext(options);
             var request = new DefaultHttpContext { User = http.User };
-            var competing = new PaymentsController(connection, null!, null!, null!, null!, null!, new SystemActivityService(connection), new ConfigurationBuilder().Build(), new PaymentFinancialService(connection))
+            var competing = new PaymentsController(connection, null!, null!, null!, null!, null!, new SystemActivityService(connection), new ConfigurationBuilder().Build(), new PaymentFinancialService(connection), ScheduleTestDependencies.Lock(connection), ScheduleTestDependencies.Distance())
             { ControllerContext = new ControllerContext { HttpContext = request }, TempData = new TempDataDictionary(request, new EmptyTempData()) };
             try { await competing.VerifyConfirmed(id, 2000m, null, null); }
             catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 1205) { /* SQL Server rolls back one contending transaction. */ }

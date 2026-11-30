@@ -37,7 +37,9 @@ namespace AriesMagicAppointmentSystem.Models
         ProfilePictureChanged,
         FeedbackModerated,
         BookingCancelled,
-        BookingCancellationRequested
+        BookingCancellationRequested,
+        BookingVenueReviewed,
+        PaymentClaimInvestigationResolved
     }
 
     public class SystemActivity

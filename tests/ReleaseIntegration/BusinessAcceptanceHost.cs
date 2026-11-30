@@ -12,23 +12,26 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Data.SqlClient;
 
 internal static class BusinessAcceptanceHost
 {
     static void Check(bool v,string label){if(!v)throw new Exception("FAILED: "+label);Console.WriteLine("BUSINESS_SQL_PASS: "+label);}
-    public static async Task RunAsync(bool finalUi = false)
+    public static async Task RunAsync(bool finalUi = false, bool retainedSql = false)
     {
         Environment.SetEnvironmentVariable("BackgroundJobs__Enabled","false");
         Environment.SetEnvironmentVariable("Database__InitializeOnStartup","false");
-        var name="AriesBusinessAcceptance_"+Guid.NewGuid().ToString("N");
+        var name=(retainedSql ? "AriesMagic_IntegrationTest_" : "AriesBusinessAcceptance_")+Guid.NewGuid().ToString("N");
         var instance = Environment.GetEnvironmentVariable("ARIES_TEST_LOCALDB_INSTANCE") ?? "MSSQLLocalDB";
         if (!Regex.IsMatch(instance, "^[A-Za-z][A-Za-z0-9_-]{0,63}$"))
             throw new InvalidOperationException("Invalid LocalDB test instance.");
-        var sql = $@"Server=(localdb)\{instance};Database={name};Integrated Security=True;TrustServerCertificate=True";
+        var server = retainedSql ? @".\MSSQLSERVER01" : @"(localdb)\" + instance;
+        var sql = $@"Server={server};Database={name};Integrated Security=True;TrustServerCertificate=True";
         var privateRoot=Path.Combine(Path.GetTempPath(),name);
         Directory.CreateDirectory(privateRoot);
-        var evidence=Path.Combine(".tmp-owner-build",finalUi ? "final-ui-browser" : "predefense-business-20261115");
+        var evidence=Path.Combine(".tmp-owner-build",retainedSql ? "business-browser-"+name : finalUi ? "final-ui-browser" : "predefense-business-20261115");
         Directory.CreateDirectory(evidence);
+        if(retainedSql) Console.WriteLine("ISOLATED BROWSER EVIDENCE: "+Path.GetFullPath(evidence));
         var handoff=Path.Combine(evidence,"business-host.json");
         var done=Path.Combine(evidence,"business-done.json");
         if(File.Exists(handoff)||File.Exists(done))throw new InvalidOperationException("Previous business host state remains");
@@ -38,11 +41,48 @@ internal static class BusinessAcceptanceHost
         var mapBuilder=WebApplication.CreateBuilder();mapBuilder.Logging.ClearProviders();
         await using var map=mapBuilder.Build();
         map.Urls.Add("http://127.0.0.1:0");
-        map.MapGet("/search",()=>Results.Json(new[]{new{lat="14.58125",lon="121.1258",display_name="Synthetic business venue, Philippines",addresstype="house",place_rank=30}}));
+        map.MapGet("/search",()=>Results.Json(new[]{
+            new{lat="14.58125",lon="121.1258",display_name="Synthetic business venue, Philippines",addresstype="house",place_rank=30,address=new{country_code="ph"}},
+            new{lat="14.90000",lon="121.1258",display_name="Synthetic paid venue, Philippines",addresstype="house",place_rank=30,address=new{country_code="ph"}},
+            new{lat="7.58125",lon="125.1258",display_name="Synthetic distant venue, Philippines",addresstype="house",place_rank=30,address=new{country_code="ph"}},
+            new{lat="8.50000",lon="124.6000",display_name="Synthetic island region, Philippines",addresstype="region",place_rank=8,address=new{country_code="ph"}}
+        }));
+        map.MapGet("/reverse",(HttpRequest request)=>Results.Json(new{
+            lat=request.Query["lat"].ToString(),lon=request.Query["lon"].ToString(),
+            display_name="Verified synthetic pin",addresstype="house",place_rank=30,address=new{country_code="ph"}
+        }));
         await map.StartAsync();
         var mapUrl=new Uri(map.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        var createdIsolatedDatabase = false;
         try
         {
+            if (retainedSql)
+            {
+                if (!Regex.IsMatch(name, @"\AAriesMagic_IntegrationTest_[0-9a-f]{32}\z"))
+                    throw new InvalidOperationException("Invalid isolated database name.");
+                var master = new SqlConnectionStringBuilder
+                {
+                    DataSource = server, InitialCatalog = "master", IntegratedSecurity = true,
+                    TrustServerCertificate = true
+                };
+                await using var connection = new SqlConnection(master.ConnectionString);
+                await connection.OpenAsync();
+                await using (var exists = connection.CreateCommand())
+                {
+                    exists.CommandText = "SELECT DB_ID(@name)";
+                    exists.Parameters.AddWithValue("@name", name);
+                    var existingId = await exists.ExecuteScalarAsync();
+                    if (existingId is not null and not DBNull)
+                        throw new InvalidOperationException("The generated isolated database already exists.");
+                }
+                await using (var create = connection.CreateCommand())
+                {
+                    create.CommandText = $"CREATE DATABASE [{name}]";
+                    await create.ExecuteNonQueryAsync();
+                }
+                createdIsolatedDatabase = true;
+                Console.WriteLine($"ISOLATED SQL TARGET: server={server}; new database={name}; it will be retained.");
+            }
             await db.Database.MigrateAsync();
             await using var host=new ReleaseFactory(sql,smtp.Port,mapUrl,privateRoot);
             host.UseKestrel(0);host.StartServer();
@@ -180,9 +220,18 @@ internal static class BusinessAcceptanceHost
         }
         finally
         {
-            try{await db.Database.EnsureDeletedAsync();Console.WriteLine("GENERATED_BUSINESS_SQL_REMOVED");}catch(Exception e){Console.WriteLine("BUSINESS_SQL_CLEANUP_FAILED "+e.GetType().Name);}
-            try{Directory.Delete(privateRoot,true);}catch{}
-            try{File.Delete(handoff);}catch{}
+            if (retainedSql)
+            {
+                if (createdIsolatedDatabase)
+                    Console.WriteLine($"RETAINED TEST DATABASE: {name} on {server}.");
+                Console.WriteLine($"RETAINED BROWSER FIXTURE: {Path.GetFullPath(handoff)}; private files: {privateRoot}.");
+            }
+            else
+            {
+                try{await db.Database.EnsureDeletedAsync();Console.WriteLine("GENERATED_BUSINESS_SQL_REMOVED");}catch(Exception e){Console.WriteLine("BUSINESS_SQL_CLEANUP_FAILED "+e.GetType().Name);}
+                try{Directory.Delete(privateRoot,true);}catch{}
+                try{File.Delete(handoff);}catch{}
+            }
         }
     }
 }
