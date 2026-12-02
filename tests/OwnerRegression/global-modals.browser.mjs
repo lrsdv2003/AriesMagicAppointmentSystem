@@ -205,12 +205,24 @@ try{
  // E — Client requests a new date and Staff approves it.
  await navigate(client,'/RescheduleRequests/Create?bookingId='+info.bookings.reschedule);
  await change(client,'#BookingId',String(info.bookings.reschedule));
+ const ownReschedule=await client.$eval('#clientBookingContext',el=>JSON.parse(el.textContent).find(b=>String(b.Id)===document.getElementById('BookingId').value));
+ await change(client,'#RequestedDate',ownReschedule.Date);
+ await change(client,'#RequestedStartTime',ownReschedule.Start);
+ await client.fill('#Reason','Synthetic unchanged schedule');
+ const unchangedResponse=client.waitForResponse(r=>new URL(r.url()).pathname==='/RescheduleRequests/CheckRescheduleSchedule',{timeout:15000});
+ await client.click('#r2ReviewReschedule');
+ const unchangedResult=await (await unchangedResponse).json();
+ await client.waitForFunction(()=>!document.getElementById('r2ReviewReschedule').disabled);
+ mark(unchangedResult.isAvailable===false && await client.$eval('#r2RescheduleReview',el=>el.hidden),'Unchanged reschedule is blocked before review');
+ await client.fill('#Reason','');
  await change(client,'#RequestedDate',info.requestedDate);
  await change(client,'#RequestedStartTime','11:00');
  await client.type('#Reason','Test fixture schedule conflicts with an unrelated appointment.');
  await client.waitForFunction(()=>document.getElementById('rescheduleAvailability')?.getAttribute('aria-busy')!=='true',null,{timeout:15000});
  await client.click('#r2ReviewReschedule');
+ await client.waitForSelector('#r2RescheduleReview',{state:'visible',timeout:15000});
  mark(await client.$eval('#r2RescheduleReview',e=>!e.hidden),'Client sees actual reschedule review');
+ mark(await client.$eval('#r2ResRequested',e=>e.textContent.includes(' – ')&&e.textContent.includes('Manila time')),'Reschedule review includes server-calculated start and end');
  await shot(client,'reschedule-client-review');
  await submitViaVisibleButton(client,'#submitRescheduleBtn');
  mark(!client.url().includes('AccessDenied'),'Client posted reschedule request to real SQL');

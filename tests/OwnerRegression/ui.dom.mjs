@@ -135,14 +135,15 @@ console.log('PASS booking busy/cancel/restoration and private upload preview typ
  const dom=fixture('RescheduleRequests-Create'),w=dom.window,d=w.document;
  w.HTMLElement.prototype.scrollIntoView=function(){};
  const booking=d.getElementById('BookingId'),date=d.getElementById('RequestedDate'),time=d.getElementById('RequestedStartTime');
- w.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>String(url).includes('GetUnavailableTimeRanges')?[]:{isBlocked:false,isFull:false,remainingSlots:2,maxPerDay:3}});
+ w.AbortController=globalThis.AbortController;
+ let available=true;w.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>({isAvailable:available,message:available?'Currently available':'Schedule conflict',requestedStart:'2030-06-15 15:00',requestedEnd:'2030-06-15 16:00'})});
  run(dom,'booking-experience.js');run(dom,'client-round2-20261108.js');
  d.getElementById('r2ReviewReschedule').click();check(d.getElementById('r2RescheduleReview').hidden,'Incomplete reschedule cannot reach review');
  booking.value='1';booking.dispatchEvent(new w.Event('change'));date.value='2030-06-15';date.dispatchEvent(new w.Event('change'));time.value='15:00';d.getElementById('Reason').value='Synthetic venue conflict';await tick();await tick();
- d.getElementById('r2ReviewReschedule').click();check(!d.getElementById('r2RescheduleReview').hidden&&d.getElementById('r2ResReason').textContent==='Synthetic venue conflict','Reschedule review preserves chosen reason');
+ d.getElementById('r2ReviewReschedule').click();await tick();await tick();check(!d.getElementById('r2RescheduleReview').hidden&&d.getElementById('r2ResReason').textContent==='Synthetic venue conflict','Reschedule review preserves chosen reason');
  check(d.querySelector('#r2RescheduleSteps [aria-current=step]').textContent.includes('Review'),'Current reschedule step announced');
  d.getElementById('r2BackToSchedule').click();check(!d.getElementById('r2RescheduleEdit').hidden&&date.value==='2030-06-15','Back preserves requested date');
- date.setCustomValidity('Blocked date');d.getElementById('r2ReviewReschedule').click();check(d.getElementById('r2RescheduleReview').hidden,'Blocked date cannot reach review');
+ available=false;d.getElementById('r2ReviewReschedule').click();await tick();await tick();check(d.getElementById('r2RescheduleReview').hidden,'Server-declared conflict cannot reach review');
  check(date.min&&d.getElementById('clientRescheduleForm').querySelector('[name=__RequestVerificationToken]'),'Native minimum date and antiforgery preserved');
  dom.window.close();
 }

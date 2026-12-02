@@ -46,7 +46,7 @@ namespace AriesMagicAppointmentSystem.Controllers
 
             var viewModel = new RescheduleRequestCreateViewModel
             {
-                RequestedDate = DateTime.Today.AddDays(3),
+                RequestedDate = FeedbackPolicy.BusinessNow.Date.AddDays(3),
                 Bookings = await GetEligibleClientBookingsAsync(appUserId)
             };
 
@@ -62,18 +62,15 @@ namespace AriesMagicAppointmentSystem.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Create(RescheduleRequestCreateViewModel model)
         {
-            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             var appUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             ViewBag.UnavailableDates = await GetUnavailableRescheduleDatesAsync();
 
-            if (model.RequestedDate.Date < DateTime.Today.AddDays(3))
+            if (model.RequestedDate.Date < FeedbackPolicy.BusinessNow.Date.AddDays(3))
             {
                 ModelState.AddModelError("RequestedDate", "Reschedule requests must be made at least 3 days in advance.");
             }
-            if (model.RequestedDate.Date == DateTime.Today && model.RequestedStartTime < DateTime.Now.TimeOfDay)
-            {
-                ModelState.AddModelError("RequestedStartTime", "Past time is not allowed for today.");
-            }
+            if (model.RequestedStartTime < TimeSpan.Zero || model.RequestedStartTime >= TimeSpan.FromDays(1))
+                ModelState.AddModelError("RequestedStartTime", "Choose a valid time of day.");
 
             if (!ModelState.IsValid)
             {
@@ -81,51 +78,48 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return View(model);
             }
 
-            var booking = await _context.Bookings
-                .Include(b => b.Service)
+            if (string.IsNullOrWhiteSpace(appUserId)) return Forbid();
+            var snapshot = await _context.Bookings.AsNoTracking()
                 .FirstOrDefaultAsync(b => b.Id == model.BookingId && b.ApplicationUserId == appUserId);
-
-            if (booking == null)
+            if (snapshot == null) return NotFound();
+            if (!ReschedulePolicy.TrySchedule(snapshot, model.RequestedDate, model.RequestedStartTime,
+                    out var requestedStart, out var requestedEnd))
             {
-                ModelState.AddModelError("", "Invalid booking selected.");
+                ModelState.AddModelError("RequestedStartTime", "Choose a valid new schedule with a different date or time.");
                 model.Bookings = await GetEligibleClientBookingsAsync(appUserId);
                 return View(model);
             }
-
-            // Round 2: an approved/confirmed booking is not sufficient without
-            // an actually verified payment; enforced again at POST, not only in the selector.
-            var verifiedBooking = booking.Status == BookingStatus.Confirmed
-                && booking.EventDate.Date >= DateTime.Today.AddDays(3)
-                && await _context.Payments.AnyAsync(p => p.BookingId == booking.Id
-                    && p.Status == PaymentStatus.Verified);
-            if (!verifiedBooking)
+            var candidate = ReschedulePolicy.Candidate(snapshot, requestedStart, requestedEnd);
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            foreach (var day in BookingSchedulePolicy.LockDates(snapshot).Concat(BookingSchedulePolicy.LockDates(candidate)).Distinct().OrderBy(d => d))
             {
-                ModelState.AddModelError("BookingId",
-                    "Only confirmed bookings with an Owner-verified payment and an eligible future event date may be rescheduled.");
-                model.Bookings = await GetEligibleClientBookingsAsync(appUserId);
-                return View(model);
+                if (!(await _scheduleLock.AcquireAsync(day)).Acquired)
+                {
+                    await transaction.RollbackAsync();
+                    ModelState.AddModelError("", "The schedule is being updated. Please try again.");
+                    model.Bookings = await GetEligibleClientBookingsAsync(appUserId);
+                    return View(model);
+                }
             }
-
-            var hasPendingRequest = await _context.RescheduleRequests
-                .AnyAsync(r => r.BookingId == booking.Id && r.Status == RescheduleRequestStatus.Pending);
-
-            if (hasPendingRequest)
+            var booking = await _context.Bookings.AsNoTracking()
+                .FirstOrDefaultAsync(b => b.Id == model.BookingId && b.ApplicationUserId == appUserId);
+            if (booking == null) return NotFound();
+            var error = !ReschedulePolicy.SameSchedule(snapshot, booking)
+                ? "Your booking changed. Refresh and choose a new schedule."
+                : await ReschedulePolicy.EligibilityErrorAsync(_context, booking, true, true);
+            if (error == null && requestedStart.Date < FeedbackPolicy.BusinessNow.Date.AddDays(3))
+                error = "Choose a requested date at least three days ahead.";
+            if (error == null && await PaymentCompetitionMutationGuard.HasUnallocatedClaimAsync(_context, booking.Id))
+                error = "A payment review must finish before rescheduling.";
+            if (error == null)
             {
-                ModelState.AddModelError("BookingId", "This booking already has a pending reschedule request.");
-                model.Bookings = await GetEligibleClientBookingsAsync(appUserId);
-                return View(model);
+                var availability = await CheckRequestedScheduleAvailabilityAsync(booking.Id, requestedStart, requestedEnd);
+                if (!availability.IsAvailable) error = availability.Message;
             }
-
-            var requestedStart = model.RequestedDate.Date.Add(model.RequestedStartTime);
-            var requestedEnd = requestedStart.AddHours(booking.Service!.DurationInHours);
-            var availability = await CheckRequestedScheduleAvailabilityAsync(
-                booking.Id,
-                requestedStart,
-                requestedEnd);
-
-            if (!availability.IsAvailable)
+            if (error != null)
             {
-                ModelState.AddModelError("RequestedStartTime", availability.Message);
+                await transaction.RollbackAsync();
+                ModelState.AddModelError("RequestedStartTime", error);
                 model.Bookings = await GetEligibleClientBookingsAsync(appUserId);
                 return View(model);
             }
@@ -139,7 +133,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 RequestedDate = model.RequestedDate.Date,
                 RequestedStartTime = requestedStart,
                 RequestedEndTime = requestedEnd,
-                Reason = model.Reason,
+                Reason = model.Reason.Trim(),
                 Status = RescheduleRequestStatus.Pending,
                 CreatedAt = DateTime.Now
             };
@@ -283,7 +277,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             foreach (var request in requests)
             {
                 var availability = request.Status == RescheduleRequestStatus.Pending
-                    ? await CheckRequestedScheduleAvailabilityAsync(request.BookingId, request.RequestedStartTime, request.RequestedEndTime)
+                    ? await CheckPendingRequestAsync(request)
                     : new RescheduleAvailabilityViewModel
                     {
                         IsAvailable = false,
@@ -317,7 +311,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             if (request == null || request.Booking == null) return NotFound();
 
             var availability = request.Status == RescheduleRequestStatus.Pending
-                ? await CheckRequestedScheduleAvailabilityAsync(request.BookingId, request.RequestedStartTime, request.RequestedEndTime)
+                ? await CheckPendingRequestAsync(request)
                 : new RescheduleAvailabilityViewModel
                 {
                     IsAvailable = false,
@@ -363,7 +357,8 @@ namespace AriesMagicAppointmentSystem.Controllers
                 var newDate = snapshot.RequestedDate;
                 var newStart = snapshot.RequestedStartTime;
                 var newEnd = snapshot.RequestedEndTime;
-                if (newDate.Date != newStart.Date || newEnd <= newStart)
+                if (!ReschedulePolicy.TrySchedule(booking, newDate, newStart.TimeOfDay, out var expectedStart, out var expectedEnd)
+                    || newStart != expectedStart || newEnd != expectedEnd)
                 {
                     TempData["Error"] = "The requested schedule is invalid. Submit a new request.";
                     return RedirectToAction(nameof(Details), new { id });
@@ -402,52 +397,10 @@ namespace AriesMagicAppointmentSystem.Controllers
                     TempData["Error"] = "The payment claim is still being reviewed. Resolve it before changing the schedule.";
                     return RedirectToAction(nameof(Details), new { id });
                 }
-                candidate.VenueLatitude = booking.VenueLatitude;
-                candidate.VenueLongitude = booking.VenueLongitude;
-                if (_venueDistanceService == null)
-                {
-                    TempData["Error"] = "Travel checks are unavailable. Please try again.";
-                    return RedirectToAction(nameof(Details), new { id });
-                }
-
-                if (request.Status != RescheduleRequestStatus.Pending)
-                {
-                    await transaction.RollbackAsync();
-                    TempData["Error"] = "This reschedule request has already been processed.";
-                    return RedirectToAction(nameof(Details), new { id });
-                }
-
-                var availability = await CheckRequestedScheduleAvailabilityAsync(
-                    request.BookingId,
-                    request.RequestedStartTime,
-                    request.RequestedEndTime);
-
+                var availability = await CheckPendingRequestAsync(request);
                 if (!availability.IsAvailable)
                 {
-                    await transaction.RollbackAsync();
-                    TempData["Error"] = $"Schedule Conflict Detected. {availability.Message}";
-                    return RedirectToAction(nameof(Details), new { id });
-                }
-
-                var occupied = BookingSchedulePolicy.ScheduleOccupancy(
-                    _context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking());
-                if (await BookingSchedulePolicy.Conflicts(occupied, booking.Id, newStart, newEnd).AnyAsync())
-                {
-                    TempData["Error"] = "This schedule conflicts with a confirmed or payment-locked reservation.";
-                    return RedirectToAction(nameof(Details), new { id });
-                }
-                var routeBookings = await occupied.Where(b => b.Id != booking.Id
-                    && (b.EventDate.Date == oldDate.Date || b.EventDate.Date == newDate.Date)).ToListAsync();
-                var originalDay = routeBookings.Where(b => b.EventDate.Date == oldDate.Date).ToList();
-                var previous = originalDay.Where(b => b.StartTime < oldStart).OrderByDescending(b => b.StartTime).ThenByDescending(b => b.Id).FirstOrDefault();
-                var next = originalDay.Where(b => b.StartTime >= oldStart).OrderBy(b => b.StartTime).ThenBy(b => b.Id).FirstOrDefault();
-                var remainsBetween = oldDate.Date == newDate.Date && previous != null && next != null
-                    && newStart > previous.StartTime && newStart < next.StartTime;
-                var removalError = remainsBetween ? null : BookingSchedulePolicy.RemovalTravelError(booking, originalDay, _venueDistanceService);
-                var insertionError = BookingSchedulePolicy.InsertionTravelError(candidate, routeBookings, _venueDistanceService);
-                if (removalError != null || insertionError != null)
-                {
-                    TempData["Error"] = removalError ?? insertionError;
+                    TempData["Error"] = availability.Message;
                     return RedirectToAction(nameof(Details), new { id });
                 }
 
@@ -562,9 +515,6 @@ namespace AriesMagicAppointmentSystem.Controllers
                 }
 
                 var reviewedAt = DateTime.Now;
-                var snapshotOriginalDate = request.OriginalDate ?? request.Booking.EventDate.Date;
-                var snapshotOriginalStartTime = request.OriginalStartTime ?? request.Booking.StartTime;
-                var snapshotOriginalEndTime = request.OriginalEndTime ?? request.Booking.EndTime;
                 var claimed = await _context.RescheduleRequests
                     .Where(r => r.Id == id && r.Status == RescheduleRequestStatus.Pending)
                     .ExecuteUpdateAsync(setters => setters
@@ -573,10 +523,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                         .SetProperty(r => r.ReviewedByUserId, reviewerId)
                         .SetProperty(r => r.ReviewedByName, reviewerName)
                         .SetProperty(r => r.InternalNote, internalNote)
-                        .SetProperty(r => r.ClientFacingReason, clientFacingReason)
-                        .SetProperty(r => r.OriginalDate, snapshotOriginalDate)
-                        .SetProperty(r => r.OriginalStartTime, snapshotOriginalStartTime)
-                        .SetProperty(r => r.OriginalEndTime, snapshotOriginalEndTime));
+                        .SetProperty(r => r.ClientFacingReason, clientFacingReason));
 
                 if (claimed != 1)
                 {
@@ -596,17 +543,18 @@ namespace AriesMagicAppointmentSystem.Controllers
 
                 await _context.SaveChangesAsync();
 
-            var originalDate = request!.OriginalDate ?? request.Booking!.EventDate;
-            var originalStart = request.OriginalStartTime ?? request.Booking.StartTime;
-            var originalEnd = request.OriginalEndTime ?? request.Booking.EndTime;
-            var originalSchedule = $"{originalDate:MMMM dd, yyyy}, {originalStart:hh:mm tt} - {originalEnd:hh:mm tt}";
+            var currentBooking = request!.Booking!;
+            var currentSchedule = $"{currentBooking.EventDate:MMMM dd, yyyy}, {currentBooking.StartTime:hh:mm tt} - {currentBooking.EndTime:hh:mm tt}";
+            var scheduleMessage = currentBooking.Status == BookingStatus.Confirmed
+                ? $"Your current confirmed schedule is {currentSchedule}."
+                : "This request did not change your booking. Check your booking details for its current status.";
 
             if (!string.IsNullOrWhiteSpace(request.Booking.ApplicationUserId))
             {
                 await CreateNotificationAsync(
                     request.Booking.ApplicationUserId,
                     "Reschedule Request Declined",
-                    $"Your original event schedule remains {originalSchedule}.",
+                    scheduleMessage,
                     "/RescheduleRequests/MyRequests");
             }
 
@@ -622,7 +570,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                     $@"
                     <h2>Reschedule Request Declined</h2>
                     <p>Your requested schedule change was not approved.</p>
-                    <p>Your original event schedule remains <strong>{originalSchedule}</strong>.</p>
+                    <p>{System.Net.WebUtility.HtmlEncode(scheduleMessage)}</p>
                     {reasonParagraph}");
             }
 
@@ -635,116 +583,64 @@ namespace AriesMagicAppointmentSystem.Controllers
 
         private async Task<List<SelectListItem>> GetEligibleClientBookingsAsync(string? appUserId)
         {
-            return await _context.Bookings
-                .Include(b => b.Service)
-                .Where(b => b.ApplicationUserId == appUserId
-                          && b.Status == BookingStatus.Confirmed
-                          && b.EventDate.Date >= DateTime.Today.AddDays(3)
-                          && b.Payments.Any(p => p.Status == PaymentStatus.Verified)
-                          && !b.RescheduleRequests.Any(r => r.Status == RescheduleRequestStatus.Pending))
-                .Select(b => new SelectListItem
-                {
-                    Value = b.Id.ToString(),
-                    Text = b.Service!.Name + " - " + b.EventDate.ToString("MMM dd, yyyy")
-                })
-                .ToListAsync();
+            if (string.IsNullOrWhiteSpace(appUserId)) return new();
+            var earliest = FeedbackPolicy.BusinessNow.Date.AddDays(3);
+            var bookings = await _context.Bookings.AsNoTracking()
+                .Where(b => b.ApplicationUserId == appUserId && b.Status == BookingStatus.Confirmed
+                    && b.EventDate >= earliest && b.Payments.Any(p => p.Status == PaymentStatus.Verified)
+                    && !b.RescheduleRequests.Any(r => r.Status == RescheduleRequestStatus.Pending))
+                .OrderBy(b => b.StartTime).ThenBy(b => b.Id).ToListAsync();
+            var options = new List<SelectListItem>();
+            foreach (var booking in bookings)
+                if (await ReschedulePolicy.EligibilityErrorAsync(_context, booking, true, true) == null)
+                    options.Add(new SelectListItem { Value = booking.Id.ToString(),
+                        Text = $"{booking.PackageName} - {booking.EventDate:MMM dd, yyyy}" });
+            return options;
         }
 
-        private async Task<bool> HasBookingConflictExcludingCurrentBooking(int currentBookingId, DateTime requestedStart, DateTime requestedEnd)
+        private async Task<RescheduleAvailabilityViewModel> CheckPendingRequestAsync(RescheduleRequest request)
         {
-            var confirmedBookings = await _context.Bookings
-                .Where(b => b.Status == BookingStatus.Confirmed && b.Id != currentBookingId)
-                .ToListAsync();
-
-            var requestedEndWithBuffer = requestedEnd.AddHours(1);
-            foreach (var booking in confirmedBookings)
-            {
-                var existingStart = booking.StartTime;
-                var existingEndWithBuffer = booking.EndTime.AddHours(1);
-
-                var overlaps = requestedStart < existingEndWithBuffer && requestedEndWithBuffer > existingStart;
-
-                if (overlaps)
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            var booking = request.Booking;
+            if (booking == null || request.Status != RescheduleRequestStatus.Pending)
+                return ReschedulePolicy.Unavailable("Processed", "This request has already been processed.");
+            if (!ReschedulePolicy.OriginalMatches(request, booking))
+                return ReschedulePolicy.Unavailable("Needs resolution", "The original booking schedule changed or cannot be verified. Reject this request and ask the Client to submit a new one if eligible.");
+            var error = await ReschedulePolicy.EligibilityErrorAsync(_context, booking, false, false);
+            if (error != null) return ReschedulePolicy.Unavailable("Needs resolution", error);
+            if (!ReschedulePolicy.TrySchedule(booking, request.RequestedDate, request.RequestedStartTime.TimeOfDay,
+                    out var start, out var end) || start != request.RequestedStartTime || end != request.RequestedEndTime)
+                return ReschedulePolicy.Unavailable("Needs resolution", "The requested schedule does not preserve the original duration. Reject and request a new schedule.");
+            return await CheckRequestedScheduleAvailabilityAsync(booking.Id, start, end);
         }
 
         private async Task<RescheduleAvailabilityViewModel> CheckRequestedScheduleAvailabilityAsync(
-            int currentBookingId,
-            DateTime requestedStart,
-            DateTime requestedEnd)
+            int currentBookingId, DateTime requestedStart, DateTime requestedEnd)
         {
-            if (requestedEnd <= requestedStart)
-            {
-                return new RescheduleAvailabilityViewModel
-                {
-                    IsAvailable = false,
-                    State = "Invalid Schedule",
-                    Message = "Requested end time must be later than the requested start time."
-                };
-            }
+            var booking = await _context.Bookings.AsNoTracking().SingleOrDefaultAsync(b => b.Id == currentBookingId);
+            if (booking == null) return ReschedulePolicy.Unavailable("Unavailable", "Booking is unavailable.");
+            return await ReschedulePolicy.CheckAvailabilityAsync(_context, booking, requestedStart, requestedEnd, _venueDistanceService);
+        }
 
-            if (requestedStart <= DateTime.Now)
-            {
-                return new RescheduleAvailabilityViewModel
-                {
-                    IsAvailable = false,
-                    State = "Unavailable",
-                    Message = "The requested schedule has already passed."
-                };
-            }
-
-            var blockedEntry = await _context.BlockedDates
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Date.Date == requestedStart.Date);
-            if (blockedEntry != null)
-            {
-                return new RescheduleAvailabilityViewModel
-                {
-                    IsAvailable = false,
-                    State = "Blocked",
-                    Message = string.IsNullOrWhiteSpace(blockedEntry.Reason)
-                        ? "The requested date is blocked and unavailable."
-                        : $"The requested date is blocked: {blockedEntry.Reason}"
-                };
-            }
-
-            var maxPerDay = await DateBookingCapacity.EffectiveLimitAsync(_context, requestedStart.Date);
-            var confirmedCount = await _context.Bookings
-                .CountAsync(b => b.Status == BookingStatus.Confirmed
-                            && b.Id != currentBookingId
-                            && b.EventDate.Date == requestedStart.Date);
-
-            if (confirmedCount >= maxPerDay)
-            {
-                return new RescheduleAvailabilityViewModel
-                {
-                    IsAvailable = false,
-                    State = "Daily Limit Reached",
-                    Message = "The requested date has reached the maximum number of confirmed bookings."
-                };
-            }
-
-            if (await HasBookingConflictExcludingCurrentBooking(currentBookingId, requestedStart, requestedEnd))
-            {
-                return new RescheduleAvailabilityViewModel
-                {
-                    IsAvailable = false,
-                    State = "Schedule Conflict",
-                    Message = "Requested schedule overlaps another confirmed event or its required 1-hour buffer."
-                };
-            }
-
-            return new RescheduleAvailabilityViewModel
-            {
-                IsAvailable = true,
-                State = "Available",
-                Message = "Requested schedule is currently available."
-            };
+        [Authorize(Roles = "Client")]
+        [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> CheckRescheduleSchedule(int bookingId, DateTime date, TimeSpan startTime)
+        {
+            if (!ModelState.IsValid || bookingId <= 0 || date == default || !Request.Query.ContainsKey("startTime")) return BadRequest();
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrEmpty(userId)) return Forbid();
+            var booking = await _context.Bookings.AsNoTracking()
+                .FirstOrDefaultAsync(b => b.Id == bookingId && b.ApplicationUserId == userId);
+            if (booking == null) return NotFound();
+            var error = await ReschedulePolicy.EligibilityErrorAsync(_context, booking, true, true);
+            if (error != null) return Json(ReschedulePolicy.Unavailable("Not eligible", error));
+            if (date.Date < FeedbackPolicy.BusinessNow.Date.AddDays(3) ||
+                !ReschedulePolicy.TrySchedule(booking, date, startTime, out var start, out var end))
+                return Json(ReschedulePolicy.Unavailable("Invalid schedule", "Choose a different schedule at least three days ahead."));
+            var result = await CheckRequestedScheduleAvailabilityAsync(booking.Id, start, end);
+            result.RequestedStart = start.ToString("yyyy-MM-dd HH:mm");
+            result.RequestedEnd = end.ToString("yyyy-MM-dd HH:mm");
+            return Json(result);
         }
 
         private async Task CreateNotificationAsync(string userId, string title, string message, string? link = null)
@@ -805,11 +701,10 @@ namespace AriesMagicAppointmentSystem.Controllers
         [HttpGet]
         public async Task<IActionResult> CheckRescheduleDateAvailability(DateTime date, int? bookingId = null)
         {
-            var blockedEntry = await _context.BlockedDates
-                .FirstOrDefaultAsync(x => x.Date.Date == date.Date);
-
-            var isBlocked = blockedEntry != null;
-            var blockReason = blockedEntry?.Reason;
+            if (!ModelState.IsValid) return BadRequest();
+            if (bookingId.HasValue && !await OwnsBookingAsync(bookingId.Value)) return NotFound();
+            var isBlocked = await _context.BlockedDates.AnyAsync(x => x.Date.Date == date.Date);
+            var blockReason = isBlocked ? "The requested date is unavailable." : null;
 
             var maxPerDay = await DateBookingCapacity.EffectiveLimitAsync(_context, date);
 
@@ -834,21 +729,31 @@ namespace AriesMagicAppointmentSystem.Controllers
         [HttpGet]
         public async Task<IActionResult> GetUnavailableTimeRanges(DateTime date, int? excludeBookingId = null)
         {
-            var confirmedBookings = await _context.Bookings
-                .Where(b => b.Status == BookingStatus.Confirmed
-                        && b.EventDate.Date == date.Date
+            if (!ModelState.IsValid) return BadRequest();
+            if (excludeBookingId.HasValue && !await OwnsBookingAsync(excludeBookingId.Value)) return NotFound();
+            if (date.Date <= DateTime.MinValue.Date.AddDays(1) || date.Date >= DateTime.MaxValue.Date.AddDays(-1)) return BadRequest();
+            var dayStart = date.Date;
+            var dayEnd = dayStart.AddDays(1);
+            var occupiedBookings = await BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking())
+                .Where(b => b.StartTime < dayEnd && b.EndTime > dayStart.AddHours(-BookingRules.TurnaroundHours)
                         && (!excludeBookingId.HasValue || b.Id != excludeBookingId.Value))
                 .OrderBy(b => b.StartTime)
                 .ToListAsync();
 
-            var ranges = confirmedBookings.Select(b => new
+            var ranges = occupiedBookings.Select(b => new
             {
-                start = b.StartTime.ToString("HH:mm"),
-                end = b.EndTime.AddHours(1).ToString("HH:mm"),
-                display = $"{b.StartTime:hh:mm tt} - {b.EndTime.AddHours(1):hh:mm tt}"
+                start = (b.StartTime < dayStart ? dayStart : b.StartTime).ToString("HH:mm"),
+                end = (b.EndTime.AddHours(BookingRules.TurnaroundHours) >= dayEnd ? dayEnd : b.EndTime.AddHours(BookingRules.TurnaroundHours)).ToString("HH:mm"),
+                display = $"{b.StartTime:MMM d, h:mm tt} – {b.EndTime.AddHours(BookingRules.TurnaroundHours):MMM d, h:mm tt}"
             }).ToList();
 
             return Json(ranges);
+        }
+        private async Task<bool> OwnsBookingAsync(int id)
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            return !string.IsNullOrWhiteSpace(userId) && await _context.Bookings.AsNoTracking()
+                .AnyAsync(b => b.Id == id && b.ApplicationUserId == userId);
         }
     }
 }

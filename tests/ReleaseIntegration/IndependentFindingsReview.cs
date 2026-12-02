@@ -273,7 +273,7 @@ static class IndependentFindingsReview
                 using var reviewer=await Login(broken,"staff");var t=await Token(reviewer,"/Communications");using var r=await Post(reviewer,"/Bookings/Approve/"+auditBooking.Id,t);
                 Check((await db.Bookings.AsNoTracking().SingleAsync(b=>b.Id==auditBooking.Id)).Status==BookingStatus.Pending&&!await db.BookingTimelines.AnyAsync(x=>x.BookingId==auditBooking.Id&&x.EventType==TimelineEventType.BookingApproved),"AUD-01 failed booking audit rolls back the decision and timeline");
             }
-            var emailBooking=await AddBooking(102,BookingStatus.Confirmed);var req=new RescheduleRequest{BookingId=emailBooking.Id,RequestedDate=emailBooking.EventDate.AddDays(1),RequestedStartTime=emailBooking.StartTime.AddDays(1),RequestedEndTime=emailBooking.EndTime.AddDays(1),Reason="Synthetic SMTP failure",Status=RescheduleRequestStatus.Pending};db.RescheduleRequests.Add(req);await db.SaveChangesAsync();
+            var emailBooking=await AddBooking(102,BookingStatus.Confirmed);db.Payments.Add(new Payment{BookingId=emailBooking.Id,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath});var req=new RescheduleRequest{BookingId=emailBooking.Id,OriginalDate=emailBooking.EventDate,OriginalStartTime=emailBooking.StartTime,OriginalEndTime=emailBooking.EndTime,RequestedDate=emailBooking.EventDate.AddDays(1),RequestedStartTime=emailBooking.StartTime.AddDays(1),RequestedEndTime=emailBooking.EndTime.AddDays(1),Reason="Synthetic SMTP failure",Status=RescheduleRequestStatus.Pending};db.RescheduleRequests.Add(req);await db.SaveChangesAsync();
             var failingEmail=new FindingsEmailFailure();
             await using(var emailFactory=new ReleaseFactory(connection,smtp.Port,mapUrl,root,emailOverride:failingEmail)){
                 using var reviewer=await Login(emailFactory,"staff");var t=await Token(reviewer,"/Communications");using var r=await Post(reviewer,"/RescheduleRequests/Approve/"+req.Id,t);
@@ -396,7 +396,9 @@ static class IndependentFindingsReview
                 var moveRequest=new RescheduleRequest{Booking=moving,OriginalDate=moving.EventDate,OriginalStartTime=moving.StartTime,
                     OriginalEndTime=moving.EndTime,RequestedDate=moveCandidate.EventDate,RequestedStartTime=moveCandidate.StartTime,
                     RequestedEndTime=moveCandidate.EndTime,Reason="Synthetic concurrent reschedule",Status=RescheduleRequestStatus.Pending};
-                db.RescheduleRequests.Add(moveRequest);db.Payments.Add(moveProof);await db.SaveChangesAsync();
+                db.RescheduleRequests.Add(moveRequest);db.Payments.AddRange(moveProof,new Payment{Booking=moving,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath});await db.SaveChangesAsync();
+                var lockedPreview=await ReschedulePolicy.CheckAvailabilityAsync(db,moving,moveCandidate.StartTime,moveCandidate.EndTime,null);
+                Check(!lockedPreview.IsAvailable && lockedPreview.State=="Schedule Conflict","Reschedule preview detects an overlapping payment-locked reservation before travel evaluation");
                 var moveRace=await Task.WhenAll(Post(staff,"/RescheduleRequests/Approve/"+moveRequest.Id,staffToken),
                     Post(owner,"/Payments/Verify/"+moveProof.Id,ownerToken));
                 foreach(var response in moveRace){Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Reschedule versus confirmation returns a controlled response");response.Dispose();}
@@ -411,7 +413,7 @@ static class IndependentFindingsReview
                 var swapRequestB=new RescheduleRequest{Booking=swapB,OriginalDate=swapB.EventDate,OriginalStartTime=swapB.StartTime,
                     OriginalEndTime=swapB.EndTime,RequestedDate=swapA.EventDate,RequestedStartTime=swapA.StartTime,RequestedEndTime=swapA.EndTime,
                     Reason="Synthetic opposite-direction move",Status=RescheduleRequestStatus.Pending};
-                db.RescheduleRequests.AddRange(swapRequestA,swapRequestB);await db.SaveChangesAsync();
+                db.RescheduleRequests.AddRange(swapRequestA,swapRequestB);db.Payments.AddRange(new Payment{Booking=swapA,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath},new Payment{Booking=swapB,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath});await db.SaveChangesAsync();
                 var swapRace=await Task.WhenAll(Post(staff,"/RescheduleRequests/Approve/"+swapRequestA.Id,staffToken),
                     Post(staffSecond,"/RescheduleRequests/Approve/"+swapRequestB.Id,staffSecondToken));
                 foreach(var response in swapRace){Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Opposite-direction reschedules return a controlled response");response.Dispose();}

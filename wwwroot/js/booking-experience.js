@@ -82,38 +82,44 @@
  }
  const reschedule=document.getElementById('clientRescheduleForm');
  if(reschedule){
-  const date=document.getElementById('RequestedDate'),booking=document.getElementById('BookingId'),time=document.getElementById('RequestedStartTime'),status=document.getElementById('rescheduleAvailability'),ranges=document.getElementById('rescheduleRanges');let sequence=0,currentRanges=[];
-  const minutes=value=>{const [hour,minute]=value.split(':').map(Number);return hour*60+minute;};
-  function showTime(){
-   ranges.replaceChildren();for(const range of currentRanges){const p=document.createElement('p');p.className='cn-help';p.textContent='Unavailable: '+range.display+' (includes buffer)';ranges.append(p);}
-   const duration=selectedContext(booking.value)?.DurationHours;
-   if(!time.value||!duration)return;
-   const start=minutes(time.value),end=start+duration*60+60;
-   if(currentRanges.some(r=>{const a=minutes(r.start),raw=minutes(r.end),b=raw<=a?raw+1440:raw;return start<b&&end>a;})){const p=document.createElement('p');p.className='cn-time-warning';p.textContent='This time may overlap a confirmed event or its buffer. Choose another time. The server checks the complete schedule when you submit.';ranges.prepend(p);}
-  }
-  const check=async()=>{
-   const version=++sequence;currentRanges=[];ranges.replaceChildren();status.removeAttribute('aria-busy');date.setCustomValidity('');
+  const date=document.getElementById('RequestedDate'),booking=document.getElementById('BookingId'),time=document.getElementById('RequestedStartTime'),status=document.getElementById('rescheduleAvailability'),proposed=document.getElementById('rescheduleProposed');
+  let sequence=0, controller=null, accepted=null, timer=null;
+  const key=()=>JSON.stringify([booking.value,date.value,time.value]);
+  const ready=()=>!!booking.value&&!!date.value&&date.value>=date.min&&!!time.value;
+  function renderContext(){
    const current=selectedContext(booking.value);
    const clock=value=>new Date('2000-01-01T'+value).toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'});
    const currentDate=current?new Date(current.Date+'T12:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'}):'';
-   document.getElementById('currentSchedule').textContent=current?`Current: ${currentDate} · ${clock(current.Start)}–${clock(current.End)}${current.EndDate!==current.Date?' ('+current.EndDate+')':''} · ${current.Venue}`:booking.value?booking.selectedOptions[0].textContent:'Select a booking to see its current schedule.';
-   document.getElementById('rescheduleDuration').textContent=current?.DurationHours?`${current.DurationHours}-hour experience. Your package stays the same.`:'Your package duration stays the same.';
-   if(!booking.value||!date.value||date.value<date.min){status.textContent='Choose a booking and a date at least three days ahead.';return;}
-   status.textContent='Checking this date…';status.setAttribute('aria-busy','true');
+   document.getElementById('currentSchedule').textContent=current?`Current: ${currentDate} · ${clock(current.Start)}–${clock(current.End)}${current.EndDate!==current.Date?' ('+current.EndDate+')':''} · ${current.Venue}`:'Select a booking to see its current schedule.';
+   document.getElementById('rescheduleDuration').textContent=current?.DurationHours?`${current.DurationHours}-hour booked duration. Your package stays the same.`:'Your original booked duration stays the same.';
+  }
+  function invalidate(){
+   ++sequence;controller?.abort();controller=null;accepted=null;clearTimeout(timer);timer=null;
+   status.removeAttribute('aria-busy');status.textContent='Choose a booking, date and time to check availability.';
+   if(proposed)proposed.textContent='';renderContext();
+  }
+  async function check(){
+   invalidate();if(!ready())return null;
+   const version=sequence, requestedKey=key();controller=new AbortController();
+   status.textContent='Checking schedule, capacity and travel…';status.setAttribute('aria-busy','true');
    try{
-    const query=new URLSearchParams({date:date.value,bookingId:booking.value});
-    const response=await fetch(reschedule.dataset.availabilityUrl+'?'+query);
+    const query=new URLSearchParams({date:date.value,bookingId:booking.value,startTime:time.value});
+    const response=await fetch(reschedule.dataset.scheduleUrl+'?'+query,{signal:controller.signal,cache:'no-store'});
     if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))throw Error();
-    const data=await response.json();if(version!==sequence)return;
-    document.getElementById('rescheduleCalendar')?.dispatchEvent(new CustomEvent('concierge-capacity',{detail:{date:date.value,isBlocked:data.isBlocked,isFull:data.isFull}}));
-    if(data.isBlocked||data.isFull){const message=data.isBlocked?'This date is blocked. Choose another date.':'This date is full. Choose another date.';status.textContent=message;date.setCustomValidity(message);return;}
-    status.textContent=`${data.remainingSlots} of ${data.maxPerDay} confirmed-booking slots available. Complete time availability is checked when you submit.`;
-    const result=await fetch(reschedule.dataset.rangesUrl+'?'+new URLSearchParams({date:date.value,excludeBookingId:booking.value}));
-    if(!result.ok||!result.headers.get('content-type')?.includes('application/json'))throw Error();
-    const items=await result.json();if(version!==sequence)return;currentRanges=items;showTime();
-   }catch{if(version===sequence)status.textContent='Availability could not be checked. Retry below. The server checks the complete schedule when you submit.';}
+    const data=await response.json();if(version!==sequence||key()!==requestedKey)return null;
+    status.textContent=data.message||'Availability could not be checked.';
+    if(proposed&&data.requestedStart&&data.requestedEnd)proposed.textContent=`Proposed: ${data.requestedStart} – ${data.requestedEnd} (Manila time)`;
+    if(data.isAvailable===true&&data.requestedStart&&data.requestedEnd){accepted={key:requestedKey,start:data.requestedStart,end:data.requestedEnd};return accepted;}
+    return null;
+   }catch{if(version===sequence)status.textContent='Availability could not be checked. Recheck before continuing.';return null;}
    finally{if(version===sequence)status.removeAttribute('aria-busy');}
-  };
-  booking.addEventListener('change',check);date.addEventListener('change',check);time.addEventListener('change',showTime);check();
+  }
+  function changed(){invalidate();if(ready())timer=setTimeout(check,180);}
+  for(const field of [booking,date,time]){field.addEventListener('input',changed);field.addEventListener('change',changed);}
+  document.getElementById('retryRescheduleCheck')?.addEventListener('click',check);
+  reschedule.rescheduleCheck=check;
+  reschedule.rescheduleAccepted=()=>accepted?.key===key()?accepted:null;
+  changed();
  }
+
 })();

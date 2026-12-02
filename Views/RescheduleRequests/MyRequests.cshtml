@@ -1,10 +1,13 @@
 @model IEnumerable<AriesMagicAppointmentSystem.Models.RescheduleRequest>
 @using Microsoft.AspNetCore.Mvc.Rendering
+@using AriesMagicAppointmentSystem.Models
 @{
  Layout="_ClientHubLayout";ViewData["Title"]="Rescheduling";
  var eligible=ViewBag.EligibleRescheduleOptions as List<SelectListItem>??new();
 }
-<div class="cn-page client-round2-action-page">
+<link rel="stylesheet" href="~/css/client-form-overrides.css" asp-append-version="true" />
+<div class="cn-page client-round2-action-page r2-reschedule-wizard">
+ <header class="cn-page-heading"><div><p class="cn-kicker">Change of plans</p><h1>Rescheduling.</h1><p>Request a new schedule or track previous requests.</p></div></header>
 
  @if(TempData["Success"] is string success){<div class="cn-success" role="status"><strong>Request submitted.</strong> @success <a asp-controller="Bookings" asp-action="MyBookings">Review your booking</a></div>}
  @if(TempData["Error"] is string error){<div class="cn-error-summary" role="alert">@error</div>}
@@ -12,7 +15,7 @@
   <section class="hub-card r2-select-card">
    <div class="r2-card-icon"><i class="bi bi-calendar2-week" aria-hidden="true"></i></div>
    <h2>Choose a booking to reschedule</h2>
-   <p>Only confirmed bookings with an Owner-verified payment and no pending rescheduling request are eligible.</p>
+   <p>Only eligible confirmed bookings with an Owner-verified payment, at least three days before the event, and no unresolved booking change or pending reschedule are eligible.</p>
    <form asp-action="Create" method="get" class="r2-selection-form">
     <div class="cn-field"><label for="r2RescheduleBooking">Select verified booking</label><select id="r2RescheduleBooking" name="bookingId" class="cn-input" asp-items="eligible" required><option value="">Choose a booking</option></select></div>
     <button type="submit" class="cn-button cn-primary">Request a new schedule <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
@@ -21,4 +24,25 @@
  else{
   <section class="hub-card r2-empty-action" role="status"><i class="bi bi-calendar-x" aria-hidden="true"></i><h2>No bookings available for rescheduling</h2><p>You currently have no verified bookings eligible for rescheduling. Open My Bookings to see your booking details or an existing pending request.</p><a asp-controller="Bookings" asp-action="MyBookings" class="cn-button cn-primary">View my bookings <i class="bi bi-arrow-right" aria-hidden="true"></i></a></section>}
 
+ <section class="hub-card" aria-labelledby="rescheduleHistoryTitle">
+  <h2 id="rescheduleHistoryTitle">Request history</h2>
+  @if (!Model.Any()) { <p>No reschedule requests yet.</p> }
+  @foreach (var request in Model) {
+   <article class="client-details-record r2-reschedule-panel" aria-label="Reschedule request RS-@request.Id.ToString("D3")">
+    <h3>RS-@request.Id.ToString("D3") · BK-@request.Booking?.CreatedAt.Year-@request.BookingId.ToString("D3")</h3>
+    <p><strong>@request.Status</strong> · Submitted @request.CreatedAt.ToString("MMM d, yyyy h:mm tt")</p>
+    <dl class="r2-reschedule-review-list">
+     <div><dt>Original schedule</dt><dd>@(request.OriginalStartTime?.ToString("MMM d, yyyy h:mm tt") ?? "Not recorded") – @(request.OriginalEndTime?.ToString("MMM d, yyyy h:mm tt") ?? "Not recorded")</dd></div>
+     <div><dt>Requested schedule</dt><dd>@request.RequestedStartTime.ToString("MMM d, yyyy h:mm tt") – @request.RequestedEndTime.ToString("MMM d, yyyy h:mm tt")</dd></div>
+     <div><dt>Your reason</dt><dd>@request.Reason</dd></div>
+     @if (!string.IsNullOrWhiteSpace(request.ClientFacingReason)) { <div><dt>Staff response</dt><dd>@request.ClientFacingReason</dd></div> }
+     @if (request.ReviewedAt.HasValue) { <div><dt>Reviewed</dt><dd>@request.ReviewedAt.Value.ToString("MMM d, yyyy h:mm tt")</dd></div> }
+    </dl>
+    @if (request.Status == RescheduleRequestStatus.Pending) {
+      <p class="cn-help">@(request.Booking is Booking current && current.Status == BookingStatus.Confirmed && AriesMagicAppointmentSystem.Services.ReschedulePolicy.OriginalMatches(request, current) && current.StartTime > AriesMagicAppointmentSystem.Services.FeedbackPolicy.BusinessNow && request.RequestedStartTime > AriesMagicAppointmentSystem.Services.FeedbackPolicy.BusinessNow ? "Pending Staff review. Your current booking remains in place; the requested slot is not reserved." : "This request needs Staff resolution because the booking or requested schedule is no longer current. See your booking for its current status.")</p>
+    }
+    <a asp-controller="Bookings" asp-action="Details" asp-route-id="@request.BookingId" class="cn-text-link">View booking</a>
+   </article>
+  }
+ </section>
 </div>

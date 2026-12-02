@@ -131,6 +131,7 @@ try{
  await client.type('#Reason','Test fixture schedule conflicts with an unrelated appointment.');
  await client.waitForFunction(()=>document.getElementById('rescheduleAvailability')?.getAttribute('aria-busy')!=='true',null,{timeout:15000});
  await client.click('#r2ReviewReschedule');
+ await client.waitForSelector('#r2RescheduleReview',{state:'visible',timeout:15000});
  mark(await client.$eval('#r2RescheduleReview',e=>!e.hidden),'Client sees actual reschedule review');
  await shot(client,'reschedule-client-review');
  await submitViaVisibleButton(client,'#submitRescheduleBtn');

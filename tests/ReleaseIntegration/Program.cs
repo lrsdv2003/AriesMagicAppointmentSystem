@@ -59,6 +59,13 @@ internal static class ReleaseIntegrationRunner
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(cancellationBooking, new Payment { Status = PaymentStatus.Verified }, cancellationTime.AddHours(1)), "Legacy verified records without an immutable UTC timestamp are not assigned a fabricated window");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(new Booking { Status = BookingStatus.Completed }, cancellationPayment, cancellationTime.AddHours(1)), "Completed booking cannot be directly cancelled");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(new Booking { Status = BookingStatus.Confirmed, RefundEligible = true }, cancellationPayment, cancellationTime.AddHours(1)), "Already refund-eligible booking cannot be cancelled again");
+        var policyBooking = new Booking { EventDate = new DateTime(2030, 1, 1), StartTime = new DateTime(2030, 1, 1, 22, 30, 0), EndTime = new DateTime(2030, 1, 2, 1, 0, 0) };
+        Check(ReschedulePolicy.TrySchedule(policyBooking, new DateTime(2030, 1, 3), TimeSpan.FromHours(23), out var policyStart, out var policyEnd)
+            && policyEnd == new DateTime(2030, 1, 4, 1, 30, 0), "Reschedule policy preserves historical overnight duration");
+        Check(!ReschedulePolicy.TrySchedule(policyBooking, policyBooking.EventDate, policyBooking.StartTime.TimeOfDay, out _, out _), "Reschedule policy rejects unchanged schedule");
+        Check(!ReschedulePolicy.TrySchedule(policyBooking, new DateTime(2030, 1, 3), TimeSpan.FromDays(1), out _, out _), "Reschedule policy rejects invalid time of day");
+        Check(!ReschedulePolicy.OriginalMatches(new RescheduleRequest(), policyBooking), "Reschedule policy refuses missing historical snapshot");
+        if(args.SequenceEqual(new[]{"--reschedule-policy-only"})) return;
         if(args.SequenceEqual(new[]{"--payment-priority-policy-only"})) { PaymentPriorityPolicyTests.Run(); PaymentCompetitionPlannerTests.Run(); PaymentCompetitionConflictAnalyzerTests.Run(); PaymentCompetitionAllocationPlannerTests.Run(); await OriginalPaymentProofVerifierTests.RunAsync(); return; }
         if(args.SequenceEqual(new[]{"--confirmed-booking-change-policy-only"})) { ConfirmedBookingChangePolicyTests.Run(); return; }
         if(args.SequenceEqual(new[]{"--payment-window-only"})) { await InitialPaymentWindowTests.RunAsync(); return; }
@@ -295,7 +302,7 @@ internal static class ReleaseIntegrationRunner
             using(var contextPage=await client.GetAsync($"/RescheduleRequests/Create?bookingId={booking.Id}")) {
                 var html=await contextPage.Content.ReadAsStringAsync();var payload=Regex.Match(html,"id=\"clientBookingContext\">(.*?)</script>",RegexOptions.Singleline).Groups[1].Value;
                 using var doc=System.Text.Json.JsonDocument.Parse(payload);var row=doc.RootElement.EnumerateArray().Single();
-                Check(row.GetProperty("DurationHours").GetInt32()==package.DurationInHours&&row.GetProperty("Start").GetString()=="09:00","Concierge calendar receives actual own-booking duration and current time");
+                Check(row.GetProperty("DurationHours").GetDouble()==(booking.EndTime-booking.StartTime).TotalHours&&row.GetProperty("Start").GetString()=="09:00","Concierge calendar receives actual own-booking duration and current time");
             }
 
             var finance=await new PaymentFinancialService(db).GetSummaryAsync(booking.Id);
@@ -307,9 +314,34 @@ internal static class ReleaseIntegrationRunner
             using(var response=await Upload("Minimum",expectedLatestPaymentId:payment.Id)) Check(response.StatusCode==HttpStatusCode.OK&&await db.Payments.CountAsync(p=>p.BookingId==booking.Id)==1,"Direct Client upload remains locked after initial payment verification despite an outstanding balance");
             using(var history=await owner.GetAsync($"/Payments/ProofHistory/{payment.Id}")) Check(history.StatusCode==HttpStatusCode.OK,"Owner can inspect retained private payment proof history");
             using(var deniedHistory=await staff.GetAsync($"/Payments/ProofHistory/{payment.Id}")) Check(deniedHistory.StatusCode==HttpStatusCode.Redirect,"Staff cannot inspect Owner-only financial proof history");
+            var originalSchedule = await db.Bookings.AsNoTracking().SingleAsync(b => b.Id == booking.Id);
+            string ReschedulePreview(DateTime date, string time) => $"/RescheduleRequests/CheckRescheduleSchedule?bookingId={booking.Id}&date={date:yyyy-MM-dd}&startTime={time}";
+            using(var deniedPreview=await otherClient.GetAsync(ReschedulePreview(originalSchedule.EventDate,"11:00")))
+                Check(deniedPreview.StatusCode==HttpStatusCode.NotFound,"Reschedule preview rejects another Client's booking");
+            using(var deniedDate=await otherClient.GetAsync($"/RescheduleRequests/CheckRescheduleDateAvailability?date={originalSchedule.EventDate:yyyy-MM-dd}&bookingId={booking.Id}"))
+                Check(deniedDate.StatusCode==HttpStatusCode.NotFound,"Reschedule date endpoint rejects another Client's exclusion");
+            using(var deniedRange=await otherClient.GetAsync($"/RescheduleRequests/GetUnavailableTimeRanges?date={originalSchedule.EventDate:yyyy-MM-dd}&excludeBookingId={booking.Id}"))
+                Check(deniedRange.StatusCode==HttpStatusCode.NotFound,"Reschedule range endpoint rejects another Client's exclusion");
+            using(var unchanged=System.Text.Json.JsonDocument.Parse(await client.GetStringAsync(ReschedulePreview(originalSchedule.EventDate,originalSchedule.StartTime.ToString("HH:mm")))))
+                Check(!unchanged.RootElement.GetProperty("isAvailable").GetBoolean(),"Reschedule preview rejects unchanged date and time");
+            var proposedDate=DateTime.Today.AddDays(45);
+            using(var preview=System.Text.Json.JsonDocument.Parse(await client.GetStringAsync(ReschedulePreview(proposedDate,"11:00"))))
+                Check(preview.RootElement.GetProperty("isAvailable").GetBoolean()
+                    && preview.RootElement.GetProperty("requestedEnd").GetString()==proposedDate.AddHours(11).Add(originalSchedule.EndTime-originalSchedule.StartTime).ToString("yyyy-MM-dd HH:mm"),"Reschedule preview returns historical duration and full end time");
+            using(var same=await Post(client,"/RescheduleRequests/Create",clientToken,("BookingId",booking.Id.ToString()),("RequestedDate",originalSchedule.EventDate.ToString("yyyy-MM-dd")),("RequestedStartTime",originalSchedule.StartTime.ToString("HH:mm:ss")),("Reason","Synthetic unchanged schedule")))
+                Check(same.StatusCode==HttpStatusCode.OK && !await db.RescheduleRequests.AnyAsync(),"Direct unchanged reschedule POST cannot create a request");
             using(var response=await Post(client,"/RescheduleRequests/Create",clientToken,("BookingId",booking.Id.ToString()),("RequestedDate",DateTime.Today.AddDays(45).ToString("yyyy-MM-dd")),("RequestedStartTime","11:00:00"),("Reason","Isolated schedule test")))
                 Check(response.StatusCode==HttpStatusCode.Redirect,"Client reschedule request persists through HTTP");
             var reschedule=await db.RescheduleRequests.AsNoTracking().SingleAsync();
+            Check(reschedule.RequestedEndTime-reschedule.RequestedStartTime==originalSchedule.EndTime-originalSchedule.StartTime,"Persisted reschedule preserves historical booking duration");
+            Check((await db.Bookings.AsNoTracking().SingleAsync()).StartTime==originalSchedule.StartTime,"Pending reschedule preserves original reserved time");
+            var requestHistory=await client.GetStringAsync("/RescheduleRequests/MyRequests");
+            Check(requestHistory.Contains("Request history") && requestHistory.Contains("Isolated schedule test"),"Client sees persisted reschedule request history");
+            await db.RescheduleRequests.Where(r=>r.Id==reschedule.Id).ExecuteUpdateAsync(set=>set.SetProperty(r=>r.OriginalStartTime,(DateTime?)originalSchedule.StartTime.AddMinutes(-10)));
+            using(var staleApproval=await Post(staff,$"/RescheduleRequests/Approve/{reschedule.Id}",staffToken))
+                Check(staleApproval.StatusCode==HttpStatusCode.Redirect && await db.RescheduleRequests.AsNoTracking().AnyAsync(r=>r.Id==reschedule.Id&&r.Status==RescheduleRequestStatus.Pending)
+                    && await db.Bookings.AsNoTracking().AnyAsync(b=>b.Id==booking.Id&&b.StartTime==originalSchedule.StartTime),"Stale reschedule cannot change the live booking through direct approval");
+            await db.RescheduleRequests.Where(r=>r.Id==reschedule.Id).ExecuteUpdateAsync(set=>set.SetProperty(r=>r.OriginalStartTime,(DateTime?)originalSchedule.StartTime));
             using(var response=await Post(staff,$"/RescheduleRequests/Approve/{reschedule.Id}",staffToken)) Check(response.StatusCode==HttpStatusCode.Redirect,"Staff processes real reschedule request");
             Check((await db.Bookings.AsNoTracking().SingleAsync()).StartTime==reschedule.RequestedStartTime,"Rescheduling updates the single calendar/upcoming schedule record");
             var paymentForBoundary=await db.Payments.SingleAsync(p=>p.Id==payment.Id);
@@ -596,6 +628,7 @@ internal static class ReleaseIntegrationRunner
             EventDate=day,StartTime=day.AddHours(hour),EndTime=day.AddHours(hour+1),Status=BookingStatus.Confirmed,FinalPrice=10000,VenueLatitude=14.58125,VenueLongitude=121.1258};
         var first=Make(target,8);var second=Make(target,10);var third=Make(target.AddDays(1),8);var fourth=Make(target.AddDays(2),8);
         db.Bookings.AddRange(first,second,third,fourth);await db.SaveChangesAsync();
+        db.Payments.AddRange(new Payment{BookingId=third.Id,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath="synthetic-reschedule-third"},new Payment{BookingId=fourth.Id,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath="synthetic-reschedule-fourth"});await db.SaveChangesAsync();
         RescheduleRequest Move(Booking b,int hour)=>new(){BookingId=b.Id,OriginalDate=b.EventDate,OriginalStartTime=b.StartTime,OriginalEndTime=b.EndTime,
             RequestedDate=target,RequestedStartTime=target.AddHours(hour),RequestedEndTime=target.AddHours(hour+1),Reason="Concurrent release fixture",Status=RescheduleRequestStatus.Pending};
         var a=Move(third,12);var b=Move(fourth,14);db.RescheduleRequests.AddRange(a,b);await db.SaveChangesAsync();

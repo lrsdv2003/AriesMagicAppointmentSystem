@@ -1142,6 +1142,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return User.IsInRole("Owner") ? View("OwnerDetails", booking) : View("StaffDetails", booking);
             }
 
+            ViewBag.CanRequestReschedule = await ReschedulePolicy.EligibilityErrorAsync(_context, booking, true, true) == null;
             ViewBag.IsScheduleUnavailable = (await GetUnavailableBookingIdsAsync(new[] { booking })).Contains(booking.Id);
             ViewBag.PaymentDeadline = await InitialPaymentWindowPolicy.GetDeadlineUtcAsync(_context, booking.Id);
             ViewBag.FinancialSummary = await _financialService.GetSummaryAsync(booking.Id);

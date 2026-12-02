@@ -70,7 +70,7 @@ static class ThreeRoleSecurityRegression
         var availability=(JsonResult)await bookings.CheckDateAvailability(date);
         var data=JsonSerializer.SerializeToElement(availability.Value);
         check(data.GetProperty("isFull").GetBoolean() && data.GetProperty("maxPerDay").GetInt32()==3,"Client availability uses fixed limit");
-        var reschedules=new RescheduleRequestsController(db,null!,null!);
+        var reschedules=new RescheduleRequestsController(db,null!,null!,venueDistanceService:ScheduleTestDependencies.Distance());
         var method=typeof(RescheduleRequestsController).GetMethod("CheckRequestedScheduleAvailabilityAsync",BindingFlags.NonPublic|BindingFlags.Instance)!;
         var blockedMove=await (Task<RescheduleAvailabilityViewModel>)method.Invoke(reschedules,[fourth.Id,date.AddHours(18),date.AddHours(19)])!;
         check(!blockedMove.IsAvailable && blockedMove.State=="Daily Limit Reached","Rescheduling cannot enter a full day");
