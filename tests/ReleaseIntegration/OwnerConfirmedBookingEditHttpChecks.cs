@@ -249,7 +249,8 @@ internal static class OwnerConfirmedBookingEditHttpChecks
                 check(venueSubmitted.StatusCode==HttpStatusCode.Redirect,
                     "Owner venue revision submission retains authenticated proposal process");
             var venuePending=await ConfirmedBookingChangePolicy.PendingAsync(db,booking.Id);
-            check(venuePending!=null&&venuePending.VenueChanged&&venuePending.NewVenue==newVenue&&
+            check(venuePending!=null&&venuePending.VenueChanged&&
+                  venuePending.NewVenue==newVenue&&
                   venuePending.NewLatitude==14.60125&&
                   venuePending.NewFinalPrice==13000m+venuePending.NewTravelFee &&
                   venuePending.NewFinalPrice>=2000m,

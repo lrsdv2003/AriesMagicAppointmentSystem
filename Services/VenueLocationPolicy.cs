@@ -8,6 +8,9 @@ public static class VenueLocationPolicy
     public const string Manual = "Manual";
 
     public const string CustomerConfirmed = "CustomerConfirmed";
+    public const string ClientMapPin = "ClientMapPin";
+    public const string ProviderVerified = "ProviderVerified";
+    public const string ProviderUnavailable = "ProviderUnavailable";
     public const string NeedsStaffReview = "NeedsStaffReview";
     public const string RequiresClarification = "RequiresClarification";
     public const string StaffVerified = "StaffVerified";
@@ -42,4 +45,15 @@ public static class VenueLocationPolicy
                                      city, province, postal }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()));
 
     public static bool CanOpenPayment(string? travelFeeStatus) => travelFeeStatus is null or Calculated or Accepted;
+
+    public static bool CanOpenPayment(AriesMagicAppointmentSystem.Models.Booking booking, IVenueDistanceService distance)
+    {
+        if (!booking.IsServiceable || !CanOpenPayment(booking.TravelFeeStatus)) return false;
+        // Missing historical metadata is not evidence of a verified venue.
+        if (booking.VenueVerificationStatus is null) return false;
+        if (booking.VenueVerificationStatus is not (CustomerConfirmed or ClientMapPin or ProviderVerified or StaffVerified)
+            || !HasCoordinatePair(booking.VenueLatitude, booking.VenueLongitude)
+            || !InPhilippines(booking.VenueLatitude!.Value, booking.VenueLongitude!.Value)) return false;
+        return distance.Calculate(booking.VenueLatitude.Value, booking.VenueLongitude.Value).IsServiceable;
+    }
 }

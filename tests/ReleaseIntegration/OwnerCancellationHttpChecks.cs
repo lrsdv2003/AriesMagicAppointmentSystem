@@ -21,9 +21,11 @@ internal static class OwnerCancellationHttpChecks
         {
             ApplicationUserId = existing.ApplicationUserId, ClientId = existing.ClientId, ServiceId = package.Id,
             PackageName = package.Name, EventType = "Company Events", PartyVenue = "Synthetic cancellation venue",
+            VenueLatitude = 14.58125, VenueLongitude = 121.1258,
             EventDate = start.Date, StartTime = start, EndTime = start.AddHours(2), Status = status,
             BasePrice = 10000m, FinalPrice = 10000m, IsServiceable = true,
-            TravelFeeStatus = VenueLocationPolicy.Calculated, ContactPerson = "Synthetic cancellation client"
+            TravelFeeStatus = VenueLocationPolicy.Calculated, VenueVerificationStatus = VenueLocationPolicy.CustomerConfirmed,
+            ContactPerson = "Synthetic cancellation client"
         };
         var eligible = MakeBooking(slot);
         var competing = MakeBooking(slot, BookingStatus.AwaitingDownpayment);

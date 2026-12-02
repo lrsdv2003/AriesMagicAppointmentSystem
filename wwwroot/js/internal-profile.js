@@ -13,13 +13,29 @@ document.addEventListener('DOMContentLoaded', () => {
         input.form.addEventListener('reset', reset);
     });
     document.querySelectorAll('[data-account-form]').forEach(form => {
+        let removalApproved = false;
+        let confirmationPending = false;
         form.addEventListener('submit', event => {
             if (!form.checkValidity()) return;
-            if (form.hasAttribute('data-confirm-remove-photo') &&
-                !window.confirm('Remove your profile photo?')) {
+            if (form.hasAttribute('data-confirm-remove-photo') && !removalApproved) {
                 event.preventDefault();
+                event.stopImmediatePropagation();
+                if (confirmationPending) return;
+                confirmationPending = true;
+                const submitter = event.submitter;
+                const ask = window.AriesConfirm?.ask('Remove your profile photo?', {
+                    title: 'Remove profile photo?', acceptLabel: 'Remove photo', destructive: true
+                }) ?? Promise.resolve(window.confirm('Remove your profile photo?'));
+                ask.then(accepted => {
+                    confirmationPending = false;
+                    if (!accepted || !form.isConnected) return;
+                    removalApproved = true;
+                    if (submitter && submitter.form === form) form.requestSubmit(submitter);
+                    else form.requestSubmit();
+                });
                 return;
             }
+            removalApproved = false;
             if (form.dataset.submitting) { event.preventDefault(); return; }
             form.dataset.submitting = 'true';
             form.querySelectorAll('[type=submit]').forEach(button => {

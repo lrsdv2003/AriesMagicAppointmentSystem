@@ -82,6 +82,19 @@ public sealed partial class BookingChangesController : Controller
         var id=input.BookingId;
         if(!ModelState.IsValid)return Deny(id,"Provide a valid package selection and full venue address.");
         var venue=input.Venue.Trim();
+        // Validate the authorized reviewer's proposed pin before opening the transaction.
+        // The Client still reviews and accepts the proposed venue and financial terms.
+        var originalVenue=await _db.Bookings.AsNoTracking().Where(b=>b.Id==id)
+            .Select(b=>b.PartyVenue).FirstOrDefaultAsync();
+        if(originalVenue==null)return NotFound();
+        var preflightChanged=!string.Equals(venue,originalVenue.Trim(),StringComparison.OrdinalIgnoreCase);
+        if(preflightChanged){
+            if(!VenueLocationPolicy.HasCoordinatePair(input.Latitude,input.Longitude)
+               || !VenueLocationPolicy.InPhilippines(input.Latitude!.Value,input.Longitude!.Value))
+                return Deny(id,"The changed venue could not be verified. Choose a precise location or retry verification.");
+            if(venue.Length<5)
+                return Deny(id,"Enter a venue description for the proposed map pin.");
+        }
         await using var tx=await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var booking=await LoadAsync(id);
         if(booking==null)return NotFound();
@@ -92,6 +105,8 @@ public sealed partial class BookingChangesController : Controller
             return Deny(id,"A change is already awaiting Client approval.");
         bool packageChanged=input.ServiceId!=booking.ServiceId;
         bool venueChanged=!string.Equals(venue,booking.PartyVenue.Trim(),StringComparison.OrdinalIgnoreCase);
+        if(venueChanged&&!preflightChanged)
+            return Deny(id,"The booking venue changed. Refresh and verify the new location again.");
         if(!packageChanged&&!venueChanged)return Deny(id,"Select a different package or venue to propose a change.");
         var service=await _db.Services.AsNoTracking().FirstOrDefaultAsync(s=>
             s.Id==input.ServiceId&&(!s.IsArchived||s.Id==booking.ServiceId));

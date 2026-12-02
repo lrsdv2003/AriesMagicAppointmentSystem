@@ -53,7 +53,7 @@ static class DashboardRegression
             new SystemActivity {Type=SystemActivityType.PaymentVerified,PerformedByUserName="Test Owner",AffectedRecordType="Payment",AffectedRecordId="1"});
         await db.SaveChangesAsync();
         var finance=new PaymentFinancialService(db);
-        var history=new HistoryService(db,manager,finance);
+        var history=new HistoryService(db,manager,finance,ScheduleTestDependencies.Lock(db),ScheduleTestDependencies.Distance());
         DashboardController Controller(string role,string uid,IPaymentFinancialService? financial=null) => new(db,financial??finance,history,NullLogger<DashboardController>.Instance) {
             ControllerContext=new ControllerContext {HttpContext=new DefaultHttpContext {User=new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role,role),new Claim(ClaimTypes.NameIdentifier,uid)],"Fixture"))}}
         };

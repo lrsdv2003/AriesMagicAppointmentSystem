@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace AriesMagicAppointmentSystem.Controllers
 {
@@ -25,7 +26,15 @@ namespace AriesMagicAppointmentSystem.Controllers
         private readonly ISystemActivityService _activityService;
         private readonly IConfiguration _configuration;
         private readonly IPaymentFinancialService _financialService;
+        private readonly IScheduleApplicationLock _scheduleApplicationLock;
+        private readonly IVenueDistanceService _venueDistanceService;
         private const decimal FixedDownpaymentAmount = 2000m;
+
+        // Admission, scheduling, finalization and refund handling are not integrated yet.
+        // Configuration alone must not turn on this partial implementation.
+        private static bool PaymentPriorityIntegrationReady() => false;
+        private bool PaymentPriorityEnabled => PaymentPriorityIntegrationReady()
+            && _configuration.GetValue<bool>("PaymentPriority:Enabled");
 
         private const long MaxProofImageSize = 5 * 1024 * 1024; // 5MB
 
@@ -49,7 +58,9 @@ namespace AriesMagicAppointmentSystem.Controllers
             IOcrVerificationService ocrService,
             ISystemActivityService activityService,
             IConfiguration configuration,
-            IPaymentFinancialService financialService)
+            IPaymentFinancialService financialService,
+            IScheduleApplicationLock scheduleApplicationLock,
+            IVenueDistanceService venueDistanceService)
         {
             _context = context;
             _environment = environment;
@@ -61,6 +72,8 @@ namespace AriesMagicAppointmentSystem.Controllers
             _activityService = activityService;
             _configuration = configuration;
             _financialService = financialService;
+            _scheduleApplicationLock = scheduleApplicationLock;
+            _venueDistanceService = venueDistanceService;
         }
 
         public override async Task OnActionExecutionAsync(
@@ -114,6 +127,81 @@ namespace AriesMagicAppointmentSystem.Controllers
             return View(viewModel);
         }
 
+        // This intentionally does not reject a payment, credit funds, or create a
+        // refund. A claim can stop holding the competition only when an Owner has
+        // completed the investigation and confirmed that no additional funds exist.
+        [HttpPost]
+        [Authorize(Roles = "Owner")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ResolvePriorityInvestigation(int id, string? classification,
+            string? reason, bool officialHistoryReviewed, bool noAdditionalFundsReceived,
+            bool investigationComplete, int? duplicateOfPaymentId, string? confirmedReference)
+        {
+            // The priority lifecycle is deliberately unavailable until admission,
+            // original proof retention, allocation and refund handling are complete.
+            if (!PaymentPriorityEnabled) return NotFound();
+            IActionResult ReviewError(string message)
+            {
+                TempData["Error"] = message;
+                return RedirectToAction(nameof(Verify), new { id });
+            }
+            var ownerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(ownerId)) return Forbid();
+            classification = classification?.Trim();
+            await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var payment = await _context.Payments.Include(p => p.Booking).FirstOrDefaultAsync(p => p.Id == id);
+            var claim = await _context.PaymentPriorityClaims.FirstOrDefaultAsync(c => c.PaymentId == id);
+            if (payment?.Booking == null || claim == null) return NotFound();
+            if (payment.Status != PaymentStatus.Pending || classification == null ||
+                !PaymentClaimInvestigationPolicy.CanResolve(claim, classification, reason,
+                    officialHistoryReviewed, noAdditionalFundsReceived, investigationComplete))
+                return ReviewError("Complete the investigation and confirm that no additional funds were received. Otherwise leave the claim unresolved.");
+
+            if (!await AcquirePaymentReferenceLockAsync(transaction) || !await LockAndReloadScheduleAsync(payment.Booking))
+                return ReviewError("Payment review or the schedule is busy. Refresh and try again.");
+            await _context.Entry(payment).ReloadAsync();
+            await _context.Entry(claim).ReloadAsync();
+            if (payment.Status != PaymentStatus.Pending ||
+                !PaymentClaimInvestigationPolicy.CanResolve(claim, classification, reason,
+                    officialHistoryReviewed, noAdditionalFundsReceived, investigationComplete))
+                return ReviewError("This payment has changed. Refresh the review page.");
+
+            string? duplicateReference = null;
+            if (classification == PaymentClaimEligibility.Duplicate)
+            {
+                if (!duplicateOfPaymentId.HasValue || duplicateOfPaymentId.Value == payment.Id ||
+                    string.IsNullOrWhiteSpace(confirmedReference) || confirmedReference.Trim().Length > 100)
+                    return ReviewError("Enter the previously verified payment and its confirmed GCash reference.");
+                var original = await _context.Payments.AsNoTracking().FirstOrDefaultAsync(p => p.Id == duplicateOfPaymentId.Value);
+                var normalized = NormalizePriorityReference(confirmedReference.Trim());
+                if (original == null || original.Status != PaymentStatus.Verified ||
+                    !string.Equals(original.PaymentMethod, "GCash", StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(original.TransactionReference) || normalized.Length == 0 ||
+                    normalized != NormalizePriorityReference(original.TransactionReference))
+                    return ReviewError("The duplicate must match an existing verified GCash payment reference.");
+                duplicateReference = normalized;
+            }
+
+            claim.Eligibility = classification;
+            claim.AllocationReason = reason!.Trim();
+            claim.VerifiedAtUtc = DateTime.UtcNow;
+            claim.VerifiedByUserId = ownerId;
+            claim.VerificationSource = PaymentClaimInvestigationPolicy.ResolutionSource;
+            claim.VerifiedReference = duplicateReference;
+            await _context.SaveChangesAsync();
+            await LogActivityAsync(SystemActivityType.PaymentClaimInvestigationResolved,
+                $"Owner resolved payment claim #{id} as {classification} after investigation; no additional funds were recorded.",
+                id.ToString(), "Payment", new { Classification = classification, Reason = claim.AllocationReason,
+                    DuplicateOfPaymentId = duplicateOfPaymentId, OfficialHistoryReviewed = true,
+                    NoAdditionalFundsReceived = true, InvestigationComplete = true });
+            if (!string.IsNullOrWhiteSpace(payment.Booking.ApplicationUserId))
+                await CreateNotificationAsync(payment.Booking.ApplicationUserId, "Payment review update",
+                    "Your submitted receipt requires payment resolution. Please contact the team for assistance.", "/Payments/MyUploads");
+            await transaction.CommitAsync();
+            TempData["Success"] = "The investigation was recorded. No payment or refund was issued.";
+            return RedirectToAction(nameof(Verify), new { id });
+        }
+
         [HttpPost]
         [Authorize(Roles = "Client")]
         [ValidateAntiForgeryToken]
@@ -139,6 +227,20 @@ namespace AriesMagicAppointmentSystem.Controllers
             if (booking == null || !(booking.Status == BookingStatus.AwaitingDownpayment || booking.Status == BookingStatus.Confirmed || booking.Status == BookingStatus.Completed))
             {
                 ModelState.AddModelError("", "Selected booking is not eligible for a payment.");
+                model.Bookings = await GetPayableBookingsAsync(appUserId);
+                return View(model);
+            }
+
+            if (!await LockAndReloadScheduleAsync(booking))
+            {
+                ModelState.AddModelError("", "The schedule changed or is being updated. Refresh and try again.");
+                model.Bookings = await GetPayableBookingsAsync(appUserId);
+                return View(model);
+            }
+
+            if (!VenueLocationPolicy.CanOpenPayment(booking, _venueDistanceService))
+            {
+                ModelState.AddModelError("", "The venue must be verified and within the service area before submitting payment proof.");
                 model.Bookings = await GetPayableBookingsAsync(appUserId);
                 return View(model);
             }
@@ -213,6 +315,16 @@ namespace AriesMagicAppointmentSystem.Controllers
                 model.Bookings = await GetPayableBookingsAsync(appUserId);
 
                 return View(model);
+            }
+            if (earlierSecuredBooking == null && booking.Status != BookingStatus.Confirmed)
+            {
+                var routeError = await InsertionScheduleErrorAsync(booking);
+                if (routeError != null)
+                {
+                    ModelState.AddModelError("", routeError);
+                    model.Bookings = await GetPayableBookingsAsync(appUserId);
+                    return View(model);
+                }
             }
             if (model.ProofImage == null || model.ProofImage.Length == 0)
             {
@@ -296,7 +408,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 booking.CancelledByUserId=appUserId;
                 booking.CancellationActorRole="System";
                 booking.CancellationReason="Payment was submitted after another Client had already secured the requested overlapping schedule.";
-                booking.CancellationSource="EarlierPaymentSecuredSlot";
+                booking.CancellationSource=BookingSchedulePolicy.EarlierPaymentSecuredSlotSource;
                 booking.CancellationPreviousStatus=previousBookingStatus;
                 booking.CancellationPaymentId=payment.Id;
                 booking.RefundEligible=true;
@@ -336,7 +448,7 @@ namespace AriesMagicAppointmentSystem.Controllers
 
             await LogActivityAsync(SystemActivityType.PaymentProofSubmitted, $"Payment proof submitted for booking #{booking.Id}.", payment.Id.ToString(), "Payment");
             await LogActivityAsync(SystemActivityType.OcrAnalysisCompleted, $"OCR analysis completed for payment #{payment.Id}: {ocr.VerificationResult}.", payment.Id.ToString(), "Payment", new { ocr.VerificationResult, ocr.OcrConfidence, ocr.IsDuplicateReference });
-            if (financialBefore.TotalVerifiedPayments <= 0)
+            if (financialBefore.TotalVerifiedPayments <= 0 && earlierSecuredBooking == null)
                 await NotifyAffectedClientsAboutLockedScheduleAsync(booking);
             await NotifyInternalReviewersAsync("New Payment Verification Required", $"A payment proof was submitted for Booking #BK-{booking.Id}. OCR result: {ocr.VerificationResult}.", $"/Payments/Verify/{payment.Id}");
             commitAttempted = true;
@@ -434,6 +546,24 @@ namespace AriesMagicAppointmentSystem.Controllers
             if (payment == null) return NotFound();
             if (payment.Status is PaymentStatus.Verified or PaymentStatus.Rejected)
                 return RedirectToAction(nameof(Verify), new { id });
+            if (payment.Booking == null || !await LockAndReloadScheduleAsync(payment.Booking))
+            {
+                TempData["Error"] = "The schedule changed or is being updated. Refresh and try again.";
+                return RedirectToAction(nameof(Verify), new { id });
+            }
+            await _context.Entry(payment).ReloadAsync();
+            if (payment.Status is PaymentStatus.Verified or PaymentStatus.Rejected)
+                return RedirectToAction(nameof(Verify), new { id });
+            if (await _context.PaymentPriorityClaims.AsNoTracking().AnyAsync(c => c.PaymentId == id))
+            {
+                TempData["Error"] = "Priority payment evidence requires a separate review. Contact the administrator.";
+                return RedirectToAction(nameof(Verify), new { id });
+            }
+            if (payment.Status == PaymentStatus.Pending && await RemovalScheduleErrorAsync(payment) is string removalError)
+            {
+                TempData["Error"] = removalError;
+                return RedirectToAction(nameof(Verify), new { id });
+            }
             var previousStatus = payment.Status;
             payment.Status = PaymentStatus.AdditionalEvidenceRequired;
             payment.ReviewerNote = string.IsNullOrWhiteSpace(reason) ? "Please upload a clearer screenshot showing the full transaction details." : reason.Trim();
@@ -461,6 +591,31 @@ namespace AriesMagicAppointmentSystem.Controllers
             var payment = await _context.Payments.Include(p => p.Booking).FirstOrDefaultAsync(p => p.Id == id && p.Booking != null && p.Booking.ApplicationUserId == uid);
             if (payment == null) return NotFound();
             if (payment.Status != PaymentStatus.AdditionalEvidenceRequired) return Forbid();
+            if (payment.Booking == null || !await LockAndReloadScheduleAsync(payment.Booking))
+            {
+                TempData["Error"] = "The schedule changed or is being updated. Refresh and try again.";
+                return RedirectToAction(nameof(MyUploads));
+            }
+            await _context.Entry(payment).ReloadAsync();
+            if (payment.Status != PaymentStatus.AdditionalEvidenceRequired || payment.Booking.ApplicationUserId != uid) return Forbid();
+            if (await _context.PaymentPriorityClaims.AsNoTracking().AnyAsync(c => c.PaymentId == id))
+            {
+                TempData["Error"] = "This receipt requires review. Please contact the team for assistance.";
+                return RedirectToAction(nameof(MyUploads));
+            }
+            var refundException = payment.Booking.RefundEligible && payment.Booking.RefundEligibilityPaymentId == payment.Id
+                && payment.Booking.RefundEligibilityReason == "PaymentReceivedSlotUnavailable";
+            if (!refundException && !VenueLocationPolicy.CanOpenPayment(payment.Booking, _venueDistanceService))
+            {
+                TempData["Error"] = "The venue must be verified and within the service area before replacing payment proof.";
+                return RedirectToAction(nameof(MyUploads));
+            }
+            if (!refundException && payment.Booking.Status != BookingStatus.Confirmed
+                && await InsertionScheduleErrorAsync(payment.Booking) is string insertionError)
+            {
+                TempData["Error"] = insertionError;
+                return RedirectToAction(nameof(MyUploads));
+            }
             var validation = await ValidateProofImageAsync(proofImage);
             if (validation != null) { TempData["Error"] = validation; return RedirectToAction(nameof(MyUploads)); }
             var saved = await SavePrivateProofAsync(proofImage, "payments");
@@ -571,6 +726,10 @@ namespace AriesMagicAppointmentSystem.Controllers
             if (payment == null) return NotFound();
             ViewBag.FinancialSummary = await _financialService.GetSummaryAsync(payment.BookingId);
             ViewBag.ExpectedReceiver = _configuration["OcrVerification:ExpectedReceiver"] ?? "Aries Magic";
+            ViewBag.PriorityClaim = await _context.PaymentPriorityClaims.AsNoTracking()
+                .Include(c => c.Memberships).ThenInclude(m => m.Window)
+                .FirstOrDefaultAsync(c => c.PaymentId == payment.Id);
+            ViewBag.PriorityEnabled = PaymentPriorityEnabled;
             return View(payment);
         }
 
@@ -610,7 +769,7 @@ namespace AriesMagicAppointmentSystem.Controllers
         [HttpPost, ActionName("Verify")]
         [Authorize(Roles = "Owner")]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> VerifyConfirmed(int id, decimal? verifiedAmount, string? amountCorrectionReason, string? correctedReference, bool duplicateOverrideConfirmed = false, string? duplicateOverrideReason = null)
+        public async Task<IActionResult> VerifyConfirmed(int id, decimal? verifiedAmount, string? amountCorrectionReason, string? correctedReference, bool duplicateOverrideConfirmed = false, string? duplicateOverrideReason = null, DateTime? verifiedTransactionLocal = null, bool officialHistoryConfirmed = false, bool originalReceiptConfirmed = false)
         {
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             var payment = await _context.Payments
@@ -618,6 +777,20 @@ namespace AriesMagicAppointmentSystem.Controllers
                 .FirstOrDefaultAsync(p => p.Id == id);
 
             if (payment == null) return NotFound();
+
+            // A persisted claim must never fall through to the legacy immediate-confirmation
+            // path, including when the feature has been disabled after a claim was created.
+            var claim = await _context.PaymentPriorityClaims.FirstOrDefaultAsync(c => c.PaymentId == id);
+            if (claim != null)
+            {
+                if (!PaymentPriorityEnabled)
+                {
+                    TempData["Error"] = "This payment requires priority review, which is currently unavailable. Contact the administrator.";
+                    return RedirectToAction(nameof(Verify), new { id });
+                }
+                return await VerifyPriorityClaimAsync(payment, claim, verifiedAmount, amountCorrectionReason,
+                    correctedReference, verifiedTransactionLocal, officialHistoryConfirmed, originalReceiptConfirmed, transaction);
+            }
 
             if (payment.Status != PaymentStatus.Pending)
             {
@@ -651,6 +824,25 @@ namespace AriesMagicAppointmentSystem.Controllers
                 .Where(o => o.PaymentId == payment.Id && o.VerificationPurpose == OcrVerificationPurposes.PaymentProof)
                 .OrderByDescending(o => o.ProcessedAt).FirstOrDefaultAsync();
             var detectedAmount = latestOcr?.ExtractedAmount;
+            if (PaymentPriorityEnabled)
+            {
+                if (!await AcquirePaymentReferenceLockAsync(transaction))
+                {
+                    TempData["Error"] = "Payment review is busy. Refresh and try again.";
+                    return RedirectToAction(nameof(Verify), new { id });
+                }
+                if (!string.IsNullOrWhiteSpace(ownerReference))
+                {
+                    var priorityReferences = await _context.PaymentPriorityClaims.AsNoTracking()
+                        .Where(c => c.PaymentId != payment.Id && c.VerifiedReference != null)
+                        .Select(c => c.VerifiedReference!).ToListAsync();
+                    if (priorityReferences.Any(r => NormalizePriorityReference(r) == NormalizePriorityReference(ownerReference)))
+                    {
+                        TempData["Error"] = "This reference is linked to a priority claim. Investigate it before resolving payment.";
+                        return RedirectToAction(nameof(Verify), new { id });
+                    }
+                }
+            }
             var usedReference = !string.IsNullOrWhiteSpace(ownerReference) && await _context.Payments.AsNoTracking()
                 .AnyAsync(p => p.Id != payment.Id && p.Status == PaymentStatus.Verified && p.TransactionReference == ownerReference);
             var usedImage = !string.IsNullOrWhiteSpace(latestOcr?.ProofSha256) && await _context.OcrVerifications.AsNoTracking()
@@ -679,15 +871,61 @@ namespace AriesMagicAppointmentSystem.Controllers
             if (payment.Booking != null && financialBefore.TotalVerifiedPayments <= 0 && !recordedSlotUnavailable
                 && payment.Booking.Status == BookingStatus.AwaitingVerification)
             {
+                // The day-owned lock protects both adjacent travel links. Lock adjacent dates
+                // too when the event's buffered interval crosses midnight, always in date order.
+                var lockedStart = payment.Booking.StartTime;
+                var lockedEnd = payment.Booking.EndTime;
+                var lockedDate = payment.Booking.EventDate;
+                foreach (var date in BookingSchedulePolicy.LockDates(payment.Booking))
+                {
+                    var scheduleLock = await _scheduleApplicationLock.AcquireAsync(date);
+                    if (!scheduleLock.Acquired)
+                    {
+                        TempData["Error"] = scheduleLock.ErrorMessage;
+                        return RedirectToAction(nameof(Verify), new { id });
+                    }
+                }
+
+                // This is the final availability check. The lock is transaction-owned,
+                // so it is held through the booking confirmation below.
+                await _context.Entry(payment).ReloadAsync();
+                await _context.Entry(payment.Booking).ReloadAsync();
+                if (payment.Status != PaymentStatus.Pending || payment.Booking.Status != BookingStatus.AwaitingVerification
+                    || payment.Booking.EventDate != lockedDate || payment.Booking.StartTime != lockedStart || payment.Booking.EndTime != lockedEnd)
+                {
+                    TempData["Error"] = "This payment or booking was already processed. Refresh the review page.";
+                    return RedirectToAction(nameof(PendingVerification));
+                }
+                if (!VenueLocationPolicy.CanOpenPayment(payment.Booking, _venueDistanceService))
+                {
+                    TempData["Error"] = "The venue must be verified and within the service area before payment is confirmed.";
+                    return RedirectToAction(nameof(Verify), new { id });
+                }
+                financialBefore = await _financialService.GetSummaryAsync(payment.BookingId);
                 var booking = payment.Booking;
                 var occupied = await _context.Bookings.CountAsync(b => b.Status == BookingStatus.Confirmed
                     && b.Id != booking.Id && b.EventDate.Date == booking.EventDate.Date);
                 var blocked = await _context.BlockedDates.AnyAsync(d => d.Date.Date == booking.EventDate.Date);
-                var conflicts = await _context.Bookings.AnyAsync(b => b.Id != booking.Id && b.Status == BookingStatus.Confirmed
-                    && booking.StartTime < b.EndTime.AddHours(1) && booking.EndTime.AddHours(1) > b.StartTime);
+                var conflicts = await HasPaidScheduleConflict(booking.Id, booking.StartTime, booking.EndTime, payment);
                 if (blocked || conflicts || occupied >= await DateBookingCapacity.EffectiveLimitAsync(_context, booking.EventDate))
                 {
                     TempData["Error"] = "This date is unavailable. Resolve the booking schedule before verifying payment.";
+                    return RedirectToAction(nameof(Verify), new { id });
+                }
+                var reservations = await BookingSchedulePolicy.ScheduleOccupancy(
+                        _context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking())
+                    .Where(b => b.Id != booking.Id && b.EventDate.Date == booking.EventDate.Date).ToListAsync();
+                // Later overlapping pending proofs lose to this proof by the established upload
+                // priority; leaving them in the route would make both reviews mutually impossible.
+                // Nonoverlapping pending reservations still affect both adjacent travel links.
+                var priorityIds = await PriorityScheduleOccupancy(payment)
+                    .Where(b => b.EventDate.Date == booking.EventDate.Date).Select(b => b.Id).ToListAsync();
+                reservations.RemoveAll(b => !priorityIds.Contains(b.Id)
+                    && BookingSchedulePolicy.OverlapsWithBuffer(booking.StartTime, booking.EndTime, b.StartTime, b.EndTime));
+                var travelError = BookingSchedulePolicy.InsertionTravelError(booking, reservations, _venueDistanceService);
+                if (travelError != null)
+                {
+                    TempData["Error"] = travelError;
                     return RedirectToAction(nameof(Verify), new { id });
                 }
             }
@@ -784,6 +1022,154 @@ namespace AriesMagicAppointmentSystem.Controllers
             await transaction.CommitAsync();
             return RedirectToAction(nameof(PendingVerification));
         }
+
+        private static string NormalizePriorityReference(string value) =>
+            new(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+
+        private async Task<bool> AcquirePaymentReferenceLockAsync(IDbContextTransaction transaction)
+        {
+            if (!_context.Database.IsSqlServer()) return false;
+            await using var command = _context.Database.GetDbConnection().CreateCommand();
+            command.Transaction = transaction.GetDbTransaction();
+            command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = 'AriesMagic:PaymentReference', @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000; SELECT @result;";
+            return Convert.ToInt32(await command.ExecuteScalarAsync()) >= 0;
+        }
+
+        // Verification records the received funds and verified facts only. Allocation,
+        // cancellation-window anchoring and confirmation belong to the competition finalizer.
+        private async Task<IActionResult> VerifyPriorityClaimAsync(
+            Payment payment, PaymentPriorityClaim claim, decimal? verifiedAmount,
+            string? amountCorrectionReason, string? correctedReference, DateTime? verifiedTransactionLocal,
+            bool officialHistoryConfirmed, bool originalReceiptConfirmed,
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction)
+        {
+            IActionResult ReviewError(string message)
+            {
+                TempData["Error"] = message;
+                return RedirectToAction(nameof(Verify), new { id = payment.Id });
+            }
+
+            if (payment.Status != PaymentStatus.Pending || payment.Booking == null ||
+                claim.Eligibility != PaymentClaimEligibility.Unresolved ||
+                claim.Allocation is PaymentClaimAllocation.Winner or PaymentClaimAllocation.Lost)
+                return ReviewError("This payment has already been processed. Refresh the review page.");
+            if (!officialHistoryConfirmed || !originalReceiptConfirmed || !verifiedTransactionLocal.HasValue)
+                return ReviewError("Confirm the official GCash transaction and the original submitted receipt, including its transaction date and time.");
+            if (string.IsNullOrWhiteSpace(claim.AcceptedProofSha256))
+                return ReviewError("The original receipt evidence cannot be established. Leave this payment unresolved for investigation.");
+
+            DateTime transactionUtc;
+            try
+            {
+                transactionUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(verifiedTransactionLocal.Value, DateTimeKind.Unspecified), FeedbackPolicy.BusinessZone);
+            }
+            catch (ArgumentException)
+            {
+                return ReviewError("Enter a valid transaction date and time in Philippine time.");
+            }
+            var acceptedUtc = DateTime.SpecifyKind(claim.ReceiptAcceptedAtUtc, DateTimeKind.Utc);
+            if (transactionUtc > acceptedUtc || transactionUtc > DateTime.UtcNow ||
+                claim.SubmissionWindowSeconds <= 0 || transactionUtc > DateTime.MaxValue.AddSeconds(-claim.SubmissionWindowSeconds))
+                return ReviewError("The verified transaction time is inconsistent with the recorded receipt submission. Investigate before approving.");
+
+            var amount = verifiedAmount ?? payment.Amount;
+            var expected = payment.ExpectedAmountAtUpload ?? payment.Amount;
+            var reference = correctedReference?.Trim() ?? "";
+            if (!string.Equals(payment.PaymentMethod, "GCash", StringComparison.OrdinalIgnoreCase))
+                return ReviewError("This priority policy requires a verified GCash transaction. Leave this payment for resolution.");
+            if (amount <= 0m || amount != decimal.Round(amount, 2) || amount > 1000000m)
+                return ReviewError("Enter a valid Owner-confirmed payment amount.");
+            if (reference.Length is < 1 or > 100 || !System.Text.RegularExpressions.Regex.IsMatch(reference, @"^[A-Za-z0-9/_.\- ]+$"))
+                return ReviewError("Enter the GCash reference confirmed in the official transaction history.");
+            var normalizedReference = NormalizePriorityReference(reference);
+            if (normalizedReference.Length == 0)
+                return ReviewError("Enter the GCash reference confirmed in the official transaction history.");
+            if ((amount != expected || !string.Equals(reference, payment.TransactionReference, StringComparison.Ordinal)) &&
+                (string.IsNullOrWhiteSpace(amountCorrectionReason) || amountCorrectionReason.Trim().Length is < 10 or > 1000))
+                return ReviewError("Explain any Owner correction to the amount or reference (10 to 1,000 characters).");
+
+            if (!await AcquirePaymentReferenceLockAsync(transaction))
+                return ReviewError("Payment review is busy. Refresh and try again.");
+            if (!await LockAndReloadScheduleAsync(payment.Booking))
+                return ReviewError("The schedule changed or is being updated. Refresh and try again.");
+            await _context.Entry(payment).ReloadAsync();
+            await _context.Entry(claim).ReloadAsync();
+            if (payment.Status != PaymentStatus.Pending || claim.Eligibility != PaymentClaimEligibility.Unresolved ||
+                claim.Allocation is PaymentClaimAllocation.Winner or PaymentClaimAllocation.Lost)
+                return ReviewError("This payment has already been processed. Refresh the review page.");
+
+            var originalRevisions = await _context.PaymentProofRevisions.AsNoTracking()
+                .Where(r => r.PaymentId == payment.Id).ToListAsync();
+            var proofIntegrity = await OriginalPaymentProofVerifier.VerifyAsync(payment.Id,
+                payment.ProofImagePath, originalRevisions, claim.AcceptedProofStoredPath,
+                claim.AcceptedProofSha256, PrivateProofRoot(), HttpContext.RequestAborted);
+            if (proofIntegrity != OriginalPaymentProofVerifier.Result.Match)
+                return ReviewError("The original receipt could not be verified. Keep the claim unresolved for investigation.");
+
+            // Read the full verified-reference ranges in this SERIALIZABLE transaction.
+            // Normalization also catches punctuation/case variations in legacy records.
+            // Concurrent reviewers cannot both commit a conflicting new verified reference.
+            var priorReferences = await _context.Payments.AsNoTracking()
+                .Where(p => p.Id != payment.Id && p.Status == PaymentStatus.Verified && p.TransactionReference != null)
+                .Select(p => p.TransactionReference!).ToListAsync();
+            var priorClaimReferences = await _context.PaymentPriorityClaims.AsNoTracking()
+                .Where(c => c.PaymentId != payment.Id && c.VerifiedReference != null)
+                .Select(c => c.VerifiedReference!).ToListAsync();
+            if (priorReferences.Concat(priorClaimReferences).Any(r => NormalizePriorityReference(r) == normalizedReference))
+                return ReviewError("This transaction reference is already recorded. Investigate the payment before resolving it.");
+
+            var financial = await _financialService.GetSummaryAsync(payment.BookingId);
+            if (amount > financial.RemainingBalance ||
+                (financial.TotalVerifiedPayments <= 0 && financial.RemainingBalance > FixedDownpaymentAmount && amount < FixedDownpaymentAmount))
+                return ReviewError("The verified amount does not meet the booking's payment requirements. Investigate before approving.");
+
+            var nowUtc = DateTime.UtcNow;
+            var deadlineUtc = transactionUtc.AddSeconds(claim.SubmissionWindowSeconds);
+            var bookingDeadlineUtc = await InitialPaymentWindowPolicy.GetDeadlineUtcAsync(_context, payment.BookingId);
+            if (!bookingDeadlineUtc.HasValue)
+                return ReviewError("The booking payment deadline cannot be established. Leave this payment unresolved for investigation.");
+            var priorityPolicy = new PaymentPriorityPolicy(new PaymentPriorityOptions
+            {
+                ReceiptSubmissionWindow = TimeSpan.FromSeconds(claim.SubmissionWindowSeconds)
+            });
+            var eligible = priorityPolicy.IsEligibleForBooking(new DateTimeOffset(transactionUtc),
+                new DateTimeOffset(acceptedUtc), new DateTimeOffset(DateTime.SpecifyKind(bookingDeadlineUtc.Value, DateTimeKind.Utc)));
+            claim.VerifiedTransactionAtUtc = transactionUtc;
+            claim.SubmissionDeadlineUtc = deadlineUtc;
+            claim.VerifiedAtUtc = nowUtc;
+            claim.VerifiedByUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            claim.VerificationSource = "OwnerOfficialGCashHistory";
+            claim.VerifiedReference = normalizedReference;
+            claim.Eligibility = eligible ? PaymentClaimEligibility.Eligible : PaymentClaimEligibility.Late;
+            payment.ExpectedAmountAtUpload ??= expected;
+            payment.Amount = amount;
+            payment.TransactionReference = reference;
+            payment.Status = PaymentStatus.Verified;
+            payment.VerifiedAt = DateTime.Now;
+            payment.VerifiedByUserId = claim.VerifiedByUserId;
+            payment.VerifiedByUserName = User.Identity?.Name;
+            if (!string.IsNullOrWhiteSpace(amountCorrectionReason)) payment.ReviewerNote = amountCorrectionReason.Trim();
+            _context.BookingTimelines.Add(new BookingTimeline
+            {
+                BookingId = payment.BookingId,
+                EventType = TimelineEventType.PaymentVerified,
+                Notes = "Owner verified payment against official GCash history; slot allocation remains pending.",
+                CreatedAt = nowUtc
+            });
+            await _context.SaveChangesAsync();
+            await LogActivityAsync(SystemActivityType.PaymentVerified,
+                $"Payment #{payment.Id} verified against official GCash history; allocation pending.",
+                payment.Id.ToString(), "Payment", new { claim.Eligibility, claim.VerifiedAtUtc, claim.VerifiedByUserId });
+            if (!string.IsNullOrWhiteSpace(payment.Booking.ApplicationUserId))
+                await CreateNotificationAsync(payment.Booking.ApplicationUserId, "Payment verified",
+                    claim.Eligibility == PaymentClaimEligibility.Late
+                        ? "A payment deadline has passed. Your payment requires resolution."
+                        : "Your payment is verified and your slot is awaiting allocation.", "/Payments/MyUploads");
+            await transaction.CommitAsync();
+            return RedirectToAction(nameof(PendingVerification));
+        }
+
         [HttpPost, ActionName("Reject")]
         [Authorize(Roles = "Owner")]
         [ValidateAntiForgeryToken]
@@ -1286,7 +1672,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                     (b.Status == BookingStatus.AwaitingDownpayment || b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Completed))
                 .OrderByDescending(b => b.CreatedAt).ToListAsync();
             var summaries = await _financialService.GetSummariesAsync(candidates.Select(b => b.Id));
-            return candidates.Where(b => summaries.TryGetValue(b.Id, out var f) && f.RemainingBalance > 0 && f.TotalVerifiedPayments <= 0 && !f.HasPendingVerification && !f.HasAdditionalEvidenceRequired)
+            return candidates.Where(b => VenueLocationPolicy.CanOpenPayment(b, _venueDistanceService) && summaries.TryGetValue(b.Id, out var f) && f.RemainingBalance > 0 && f.TotalVerifiedPayments <= 0 && !f.HasPendingVerification && !f.HasAdditionalEvidenceRequired)
                 .Select(b => new SelectListItem
                 {
                     Value = b.Id.ToString(),
@@ -1308,39 +1694,67 @@ namespace AriesMagicAppointmentSystem.Controllers
 
             await _context.SaveChangesAsync();
         }
-        private async Task<bool> HasPaidScheduleConflict(int currentBookingId, DateTime requestedStart, DateTime requestedEnd)
+        private async Task<bool> HasPaidScheduleConflict(int currentBookingId, DateTime requestedStart, DateTime requestedEnd, Payment? paymentBeingConfirmed = null)
         {
-            var lockingPaymentStatuses = new[]
-            {
-                PaymentStatus.Pending,
-                PaymentStatus.Verified
-            };
+            var occupied = PriorityScheduleOccupancy(paymentBeingConfirmed);
+            return await BookingSchedulePolicy.Conflicts(occupied, currentBookingId, requestedStart, requestedEnd).AnyAsync();
+        }
 
-            var lockedBookings = await _context.Payments
-                .Include(p => p.Booking)
-                .Where(p => p.BookingId != currentBookingId)
-                .Where(p => lockingPaymentStatuses.Contains(p.Status))
-                .Where(p => p.Booking != null)
-                .Select(p => p.Booking!)
-                .Where(b => b.Status != BookingStatus.Cancelled || b.CancellationSource != BookingCancellationPolicy.OwnerCancellationSource)
-                .ToListAsync();
+        // Must be called inside the caller's transaction; locks remain owned until commit/rollback.
+        private async Task<bool> LockAndReloadScheduleAsync(Booking booking)
+        {
+            var date = booking.EventDate;
+            var start = booking.StartTime;
+            var end = booking.EndTime;
+            var status = booking.Status;
+            foreach (var day in BookingSchedulePolicy.LockDates(booking).Distinct().OrderBy(d => d))
+                if (!(await _scheduleApplicationLock.AcquireAsync(day)).Acquired) return false;
+            await _context.Entry(booking).ReloadAsync();
+            return _context.Entry(booking).State != EntityState.Detached
+                && booking.EventDate == date && booking.StartTime == start
+                && booking.EndTime == end && booking.Status == status;
+        }
 
-            foreach (var lockedBooking in lockedBookings)
-            {
-                var existingStart = lockedBooking.StartTime;
-                var existingEndWithBuffer = lockedBooking.EndTime.AddHours(1);
+        private async Task<string?> InsertionScheduleErrorAsync(Booking booking)
+        {
+            var occupied = BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking());
+            if (await _context.BlockedDates.AnyAsync(d => d.Date.Date == booking.EventDate.Date)
+                || await BookingSchedulePolicy.Conflicts(occupied, booking.Id, booking.StartTime, booking.EndTime).AnyAsync())
+                return "The schedule is no longer available. Contact Staff before submitting payment.";
+            var confirmed = await _context.Bookings.CountAsync(b => b.Id != booking.Id && b.Status == BookingStatus.Confirmed && b.EventDate.Date == booking.EventDate.Date);
+            if (confirmed >= await DateBookingCapacity.EffectiveLimitAsync(_context, booking.EventDate))
+                return "The date has reached its booking limit. Contact Staff before submitting payment.";
+            var peers = await occupied.Where(b => b.Id != booking.Id && b.EventDate.Date == booking.EventDate.Date).ToListAsync();
+            return BookingSchedulePolicy.InsertionTravelError(booking, peers, _venueDistanceService);
+        }
 
-                bool overlaps =
-                    requestedStart < existingEndWithBuffer &&
-                    requestedEnd > existingStart;
+        private async Task<string?> RemovalScheduleErrorAsync(Payment payment)
+        {
+            var booking = payment.Booking!;
+            if (booking.Status == BookingStatus.Confirmed
+                || (booking.Status == BookingStatus.Cancelled && (booking.CancellationSource == BookingCancellationPolicy.OwnerCancellationSource
+                    || booking.CancellationSource == BookingSchedulePolicy.EarlierPaymentSecuredSlotSource))
+                || await _context.Payments.AnyAsync(p => p.Id != payment.Id && p.BookingId == booking.Id
+                    && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Verified))) return null;
+            var peers = await BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking())
+                .Where(b => b.Id != booking.Id && b.EventDate.Date == booking.EventDate.Date).ToListAsync();
+            return BookingSchedulePolicy.RemovalTravelError(booking, peers, _venueDistanceService);
+        }
 
-                if (overlaps)
-                {
-                    return true;
-                }
-            }
+        private IQueryable<Booking> PriorityScheduleOccupancy(Payment? paymentBeingConfirmed)
+        {
+            var usePriority = paymentBeingConfirmed != null;
+            var uploadedAt = paymentBeingConfirmed?.UploadedAt ?? DateTime.MaxValue;
+            var paymentId = paymentBeingConfirmed?.Id ?? int.MaxValue;
 
-            return false;
+            // Existing first-upload priority resolves competing pending proofs. Confirmed
+            // bookings always occupy the schedule, even without any payment record.
+            var eligiblePayments = _context.Payments.AsNoTracking()
+                .Where(p => p.Status == PaymentStatus.Verified
+                    || (p.Status == PaymentStatus.Pending && (!usePriority
+                        || p.UploadedAt < uploadedAt
+                        || (p.UploadedAt == uploadedAt && p.Id < paymentId))));
+            return BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), eligiblePayments);
         }
 
         private Task<Booking?> FindEarlierSecuredSlotBookingAsync(Booking target,DateTime uploadedAtUtc) => _context.Bookings.AsNoTracking()

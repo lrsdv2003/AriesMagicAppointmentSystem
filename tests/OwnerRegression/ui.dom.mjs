@@ -73,16 +73,22 @@ console.log('PASS chat duplicate-send prevention, draft preservation and failure
  const dom=fixture('Bookings-Create'),w=dom.window,d=w.document;
  const pack=JSON.parse(d.getElementById('wizardPackages').textContent)[0];
  const catalog=JSON.parse(d.getElementById('wizardPackages').textContent);catalog[0].Price=12345.67;catalog[0].DurationInHours=3;d.getElementById('wizardPackages').textContent=JSON.stringify(catalog);d.getElementById('StartTime').value='23:30';
- w.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>String(url).includes('SearchVenue')?[{displayName:'Fixture venue'}]:String(url).includes('CheckVenueServiceability')?{success:true,isServiceable:true,distanceKm:12,travelFee:500}:{available:true,availableIds:[pack.Id],message:'Available'}});
+ w.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>String(url).includes('SearchVenue')?[{displayName:'Fixture venue',latitude:14.58125,longitude:121.1258,isPrecise:true}]:String(url).includes('CheckVenueServiceability')?{success:true,isServiceable:true,distanceKm:12,travelFee:500}:{available:true,availableIds:[pack.Id],message:'Available'}});
  w.requestAnimationFrame=callback=>callback();
  const dialog=d.getElementById('fullBookingTerms');dialog.showModal=()=>dialog.open=true;dialog.close=()=>{dialog.open=false;dialog.dispatchEvent(new w.Event('close'));};
+ const availabilityDialog=d.getElementById('bookingAvailabilityNotice');
+ availabilityDialog.showModal=()=>availabilityDialog.open=true;
+ availabilityDialog.close=()=>{availabilityDialog.open=false;availabilityDialog.dispatchEvent(new w.Event('close'));};
  d.getElementById('clientBookingWizard').requestSubmit=()=>d.getElementById('clientBookingWizard').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  run(dom,'booking-experience.js');run(dom,'booking-location.js');run(dom,'client-booking-wizard.js');
- d.querySelector('[data-location-method=Manual]').click();
- for(const [id,value] of Object.entries({ManualStreet:'Fixture street',ManualCity:'Pasig',ManualProvince:'Metro Manila'})){d.getElementById(id).value=value;d.getElementById(id).dispatchEvent(new w.Event('input'));}
+ d.getElementById('PartyVenue').value='Fixture venue';d.getElementById('PartyVenue').dispatchEvent(new w.Event('input'));
+ d.getElementById('findVenue').click();await tick();await tick();d.querySelector('#venueResults button').click();
  d.getElementById('CustomerConfirmedLocation').checked=true;d.getElementById('CustomerConfirmedLocation').dispatchEvent(new w.Event('change'));
  d.querySelector('[data-step="0"] [data-next]').click();await tick();await tick();
- check(!d.querySelector('[data-step="1"]').hidden,'Wizard did not advance after valid location');
+ check(availabilityDialog.open&&d.querySelector('[data-step="1"]').hidden,'Wizard must show availability summary before advancing');
+ check(d.getElementById('closeAvailabilityNotice').dataset.action==='continue','Eligible venue must offer explicit continuation');
+ d.getElementById('closeAvailabilityNotice').click();await tick();
+ check(!availabilityDialog.open&&!d.querySelector('[data-step="1"]').hidden,'Wizard did not advance after accepting valid availability');
  const radio=d.querySelector('[name=ServiceId]');radio.checked=true;radio.dispatchEvent(new w.Event('change'));
  const removals=[...d.querySelectorAll('.ultra-inclusion-toggle')];
  removals.slice(0,3).forEach(input=>{input.checked=false;input.dispatchEvent(new w.Event('change'));});
@@ -105,7 +111,7 @@ console.log('PASS chat duplicate-send prevention, draft preservation and failure
  const again=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(again);check(again.defaultPrevented,'Booking allows duplicate UI submission');
  w.dispatchEvent(new w.Event('pageshow'));check(!d.getElementById('submitBooking').disabled,'Browser restoration prevents retry');
  d.getElementById('clientBookingWizard').addEventListener('submit',e=>e.preventDefault(),{once:true});d.getElementById('clientBookingWizard').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();check(!d.getElementById('clientBookingWizard').hasAttribute('aria-busy'),'Cancelled booking submit leaves stuck controls');
- d.getElementById('ManualStreet').value='Changed venue';d.getElementById('ManualStreet').dispatchEvent(new w.Event('input'));
+ d.getElementById('PartyVenue').value='Changed venue';d.getElementById('PartyVenue').dispatchEvent(new w.Event('input'));
  const invalid=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(invalid);
  check(invalid.defaultPrevented&&!d.querySelector('[data-step="0"]').hidden,'Wizard accepted changed location without rechecking');
  dom.window.close();
@@ -129,14 +135,15 @@ console.log('PASS booking busy/cancel/restoration and private upload preview typ
  const dom=fixture('RescheduleRequests-Create'),w=dom.window,d=w.document;
  w.HTMLElement.prototype.scrollIntoView=function(){};
  const booking=d.getElementById('BookingId'),date=d.getElementById('RequestedDate'),time=d.getElementById('RequestedStartTime');
- w.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>String(url).includes('GetUnavailableTimeRanges')?[]:{isBlocked:false,isFull:false,remainingSlots:2,maxPerDay:3}});
+ w.AbortController=globalThis.AbortController;
+ let available=true;w.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>({isAvailable:available,message:available?'Currently available':'Schedule conflict',requestedStart:'2030-06-15 15:00',requestedEnd:'2030-06-15 16:00'})});
  run(dom,'booking-experience.js');run(dom,'client-round2-20261108.js');
  d.getElementById('r2ReviewReschedule').click();check(d.getElementById('r2RescheduleReview').hidden,'Incomplete reschedule cannot reach review');
  booking.value='1';booking.dispatchEvent(new w.Event('change'));date.value='2030-06-15';date.dispatchEvent(new w.Event('change'));time.value='15:00';d.getElementById('Reason').value='Synthetic venue conflict';await tick();await tick();
- d.getElementById('r2ReviewReschedule').click();check(!d.getElementById('r2RescheduleReview').hidden&&d.getElementById('r2ResReason').textContent==='Synthetic venue conflict','Reschedule review preserves chosen reason');
+ d.getElementById('r2ReviewReschedule').click();await tick();await tick();check(!d.getElementById('r2RescheduleReview').hidden&&d.getElementById('r2ResReason').textContent==='Synthetic venue conflict','Reschedule review preserves chosen reason');
  check(d.querySelector('#r2RescheduleSteps [aria-current=step]').textContent.includes('Review'),'Current reschedule step announced');
  d.getElementById('r2BackToSchedule').click();check(!d.getElementById('r2RescheduleEdit').hidden&&date.value==='2030-06-15','Back preserves requested date');
- date.setCustomValidity('Blocked date');d.getElementById('r2ReviewReschedule').click();check(d.getElementById('r2RescheduleReview').hidden,'Blocked date cannot reach review');
+ available=false;d.getElementById('r2ReviewReschedule').click();await tick();await tick();check(d.getElementById('r2RescheduleReview').hidden,'Server-declared conflict cannot reach review');
  check(date.min&&d.getElementById('clientRescheduleForm').querySelector('[name=__RequestVerificationToken]'),'Native minimum date and antiforgery preserved');
  dom.window.close();
 }

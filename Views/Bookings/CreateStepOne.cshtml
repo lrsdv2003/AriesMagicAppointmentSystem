@@ -182,6 +182,10 @@
 
                            id="VenueLongitude" />
 
+                    <input asp-for="VenueSelectionMethod" type="hidden" id="VenueSelectionMethod" value="Search" />
+
+                    <input asp-for="CustomerConfirmedLocation" type="hidden" id="CustomerConfirmedLocation" value="false" />
+
                     <div id="venueLocationStatus" class="mt-2"></div>
 
                     <div id="venueDistancePreview" class="mt-3"></div>
@@ -526,6 +530,10 @@
 
             const lonInput = document.getElementById("VenueLongitude");
 
+            const selectionMethodInput = document.getElementById("VenueSelectionMethod");
+
+            const customerConfirmedInput = document.getElementById("CustomerConfirmedLocation");
+
             const status = document.getElementById("venueLocationStatus");
 
             const distancePreview = document.getElementById("venueDistancePreview");
@@ -572,6 +580,7 @@
             function clearVenueSelection(message) {
                 latInput.value = "";
                 lonInput.value = "";
+                if (customerConfirmedInput) customerConfirmedInput.value = "false";
                 venueServiceabilityState = "NO_LOCATION";
                 setVenueGateState("NO_LOCATION");
                 distancePreview.innerHTML = "";
@@ -651,7 +660,7 @@
                     </section>`;
             }
 
-            async function verifySelectedVenue(displayName) {
+            async function verifySelectedVenue(displayName, latitude = Number(latInput.value), longitude = Number(lonInput.value)) {
                 const sequence = ++venueCheckSequence;
                 showCheckingState();
 
@@ -659,6 +668,11 @@
                     const token = document.querySelector('#stepOneForm input[name="__RequestVerificationToken"]')?.value;
                     const body = new URLSearchParams();
                     body.append("partyVenue", displayName);
+                    body.append("venueSelectionMethod", selectionMethodInput?.value || "Search");
+                    if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+                        body.append("venueLatitude", latitude);
+                        body.append("venueLongitude", longitude);
+                    }
                     if (eventDateInput?.value) body.append("eventDate", eventDateInput.value);
                     if (startTimeInput?.value) body.append("startTime", startTimeInput.value);
 
@@ -687,6 +701,7 @@
                     venueInput.value = result.displayName;
                     latInput.value = result.latitude;
                     lonInput.value = result.longitude;
+                    if (customerConfirmedInput) customerConfirmedInput.value = "true";
                     showServerServiceability(result);
                 } catch (error) {
                     if (sequence !== venueCheckSequence) return;
@@ -824,6 +839,7 @@
                                     latInput.value = item.latitude;
 
                                     lonInput.value = item.longitude;
+                                    if (selectionMethodInput) selectionMethodInput.value = "Search";
 
                                     results.innerHTML = "";
 

@@ -11,7 +11,7 @@ const bundles = manifest.BundleMap;
 const expected = Object.keys(bundles).sort();
 const actual = fs.readdirSync(cssDir).filter(x => x.endsWith('.css')).sort();
 const fail = msg => { throw new Error('CSS bundle validation: ' + msg); };
-if (expected.length !== 13 || manifest.OptimizedCount !== 13) fail('unexpected manifest file count');
+if (expected.length !== 15 || manifest.OptimizedCount !== 15) fail('unexpected manifest file count');
 if (JSON.stringify(expected) !== JSON.stringify(actual)) fail('actual CSS list does not match manifest: ' + JSON.stringify(actual));
 
 const provenance = new Map();

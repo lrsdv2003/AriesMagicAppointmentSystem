@@ -110,7 +110,7 @@ internal static class CalendarDateLimitRegression
             .Where(x=>x.BookingId==fourth.Id && x.Status==PaymentStatus.Pending).FirstAsync();
         var paymentController=new PaymentsController(db,null!,null!,null!,null!,null!,
             new SystemActivityService(db),new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
-            new PaymentFinancialService(db));
+            new PaymentFinancialService(db), ScheduleTestDependencies.Lock(db), ScheduleTestDependencies.Distance());
         paymentController.ControllerContext=new ControllerContext { HttpContext=controller.ControllerContext.HttpContext };
         paymentController.TempData=new Microsoft.AspNetCore.Mvc.ViewFeatures.TempDataDictionary(
             controller.ControllerContext.HttpContext,new EmptyTempData());

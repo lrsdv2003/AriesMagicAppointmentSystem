@@ -43,6 +43,7 @@
     });
   }
   document.querySelectorAll('[data-personnel-confirm]').forEach(form => {
+    if (form.dataset.personnelAsync === 'true') return;
     form.addEventListener('submit', event => {
       if (!window.confirm('Apply this personnel access change? Existing sessions may be revoked.')) event.preventDefault();
     });

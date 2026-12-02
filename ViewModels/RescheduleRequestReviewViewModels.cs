@@ -33,6 +33,8 @@ namespace AriesMagicAppointmentSystem.ViewModels
 
     public class RescheduleAvailabilityViewModel
     {
+        public string? RequestedStart { get; set; }
+        public string? RequestedEnd { get; set; }
         public bool IsAvailable { get; set; }
         public string State { get; set; } = "Available";
         public string Message { get; set; } = "Requested schedule is currently available.";

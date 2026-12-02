@@ -264,8 +264,8 @@ namespace AriesMagicAppointmentSystem.Controllers
                 if (address.Length > 500)
                     throw new ArgumentException("The address is too long. Shorten it and add directions in the optional field.");
                 return new VenueEvaluation(address, selection, null, null, null,
-                    VenueLocationPolicy.NeedsStaffReview, VenueLocationPolicy.PendingReview, true,
-                    "Manual address received. Staff must confirm service coverage and travel charges before payment.");
+                    VenueLocationPolicy.RequiresClarification, VenueLocationPolicy.PendingReview, false,
+                    "Choose a precise search result or confirm an accurate map pin before continuing.");
             }
 
             if (string.IsNullOrWhiteSpace(venue) || venue.Length > 500)
@@ -277,47 +277,48 @@ namespace AriesMagicAppointmentSystem.Controllers
                 if (selection == VenueLocationPolicy.MapPin)
                     throw new ArgumentException("Place your map pin within the Philippines and confirm its position.");
                 // Never silently select the provider's first match as the exact venue.
-                // Old forms without coordinates can still request a booking, but the address
-                // and service area must be reviewed by Staff before a quote or payment.
                 return new VenueEvaluation(venue.Trim(), selection, null, null, null,
-                    VenueLocationPolicy.NeedsStaffReview, VenueLocationPolicy.PendingReview, true,
-                    "No exact venue pin was confirmed. Staff will review the address and travel charges.");
+                    VenueLocationPolicy.RequiresClarification, VenueLocationPolicy.PendingReview, false,
+                    "Choose a precise address from the search results or confirm an accurate map pin.");
             }
 
             if (selection == VenueLocationPolicy.MapPin)
-                return new VenueEvaluation(venue.Trim(), selection, latitude, longitude, null,
-                    VenueLocationPolicy.CustomerConfirmed, VenueLocationPolicy.PendingReview, true,
-                    "Customer-placed pin received. Staff must confirm location and travel charges.");
+            {
+                if (venue.Trim().Length < 5)
+                    throw new ArgumentException("Enter a venue description for the confirmed map pin.");
+                // The client explicitly declares the pin. Provider data is not proof of the
+                // event venue, and an incomplete reverse result must not replace the pin or description.
+                var distance = await CalculateVenueServiceabilityAsync(date, time, latitude.Value, longitude.Value);
+                return new VenueEvaluation(venue.Trim(), selection, latitude, longitude, distance,
+                    VenueLocationPolicy.ClientMapPin, VenueLocationPolicy.Calculated, distance.IsServiceable,
+                    distance.IsServiceable ? "Client-confirmed map location." : GetVenueServiceabilityError(distance));
+            }
 
             try
             {
                 var matches = await _geocodingService.SearchAsync(venue.Trim());
                 var selected = matches.FirstOrDefault(r =>
                     string.Equals(r.DisplayName.Trim(),venue.Trim(),StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(r.CountryCode, "ph", StringComparison.OrdinalIgnoreCase)
                     && Math.Abs(r.Latitude - latitude!.Value) < 0.0002
                     && Math.Abs(r.Longitude - longitude!.Value) < 0.0002);
                 if (selected is null || !selected.IsPrecise)
                     return new VenueEvaluation(venue.Trim(), selection, latitude, longitude, null,
-                        VenueLocationPolicy.NeedsStaffReview, VenueLocationPolicy.PendingReview, true,
-                        "Search result is approximate or could not be reconfirmed. Staff will clarify the exact venue.");
+                        VenueLocationPolicy.RequiresClarification, VenueLocationPolicy.PendingReview, false,
+                        "The location is approximate or could not be verified. Select a more precise address or confirm an accurate map pin.");
                 var distance = await CalculateVenueServiceabilityAsync(date, time, selected.Latitude, selected.Longitude);
                 return new VenueEvaluation(venue.Trim(), selection, selected.Latitude, selected.Longitude,
-                    distance, VenueLocationPolicy.CustomerConfirmed, VenueLocationPolicy.Calculated,
+                    distance, VenueLocationPolicy.ProviderVerified, VenueLocationPolicy.Calculated,
                     distance.IsServiceable, distance.IsServiceable
                         ? "Customer confirmed a precise search result. Distance is an estimate, not a routed road distance."
                         : GetVenueServiceabilityError(distance));
             }
-            catch (HttpRequestException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
+                or System.Text.Json.JsonException or FormatException)
             {
                 return new VenueEvaluation(venue.Trim(), selection, latitude, longitude, null,
-                    VenueLocationPolicy.NeedsStaffReview, VenueLocationPolicy.PendingReview, true,
-                    "Location search is temporarily unavailable. Staff will confirm your address.");
-            }
-            catch (TaskCanceledException)
-            {
-                return new VenueEvaluation(venue.Trim(), selection, latitude, longitude, null,
-                    VenueLocationPolicy.NeedsStaffReview, VenueLocationPolicy.PendingReview, true,
-                    "The map search timed out. Staff will review your address.");
+                    VenueLocationPolicy.ProviderUnavailable, VenueLocationPolicy.PendingReview, false,
+                    "Location verification is temporarily unavailable. Please try again.");
             }
         }
 
@@ -328,13 +329,16 @@ namespace AriesMagicAppointmentSystem.Controllers
             string? partyVenue, DateTime? eventDate, TimeSpan? startTime,
             string? venueSelectionMethod, double? venueLatitude, double? venueLongitude,
             string? manualStreet, string? manualBarangay, string? manualCity,
-            string? manualProvince, string? manualPostalCode, string? manualVenueName)
+            string? manualProvince, string? manualPostalCode, string? manualVenueName,
+            bool customerConfirmedLocation = false)
         {
             try
             {
                 var error = ScheduleInputError(eventDate, startTime, FeedbackPolicy.BusinessNow.Date);
                 if (!ModelState.IsValid || error != null)
                     return BadRequest(new { success=false, message=error ?? "Choose a valid event date and time." });
+                if (venueSelectionMethod == VenueLocationPolicy.MapPin && !customerConfirmedLocation)
+                    return UnprocessableEntity(new { success=false, message="Confirm the selected map pin before checking availability." });
                 var eval = await EvaluateVenueAsync(partyVenue,venueSelectionMethod,
                     venueLatitude,venueLongitude,eventDate!.Value,startTime!.Value,
                     manualStreet,manualBarangay,manualCity,manualProvince,manualPostalCode,manualVenueName);
@@ -342,29 +346,32 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return Json(new
                 {
                     success=true,
-                    status=!eval.IsServiceable ? "NOT_SERVICEABLE"
-                        : eval.FeeStatus==VenueLocationPolicy.PendingReview ? "PENDING_LOCATION_REVIEW"
-                        : distance?.RequiresManualReview==true ? "FOR_STAFF_REVIEW" : "SERVICEABLE",
+                    status=distance is null ? (eval.VerificationStatus == VenueLocationPolicy.ProviderUnavailable ? "PROVIDER_UNAVAILABLE" : "LOCATION_UNVERIFIED")
+                        : distance.ServiceZone == "Zone D" ? "NOT_SERVICEABLE"
+                        : !distance.HasSufficientTravelTime ? "SCHEDULE_UNAVAILABLE" : "SERVICEABLE",
                     displayName=eval.Address,
+                    venueSelectionMethod=eval.Method,
                     latitude=eval.Latitude,
                     longitude=eval.Longitude,
                     locationVerificationStatus=eval.VerificationStatus,
                     travelFeeStatus=eval.FeeStatus,
                     travelFeePending=eval.FeeStatus==VenueLocationPolicy.PendingReview,
                     distanceKm=distance?.OriginLatitude != null ? distance.DistanceKm : (double?)null,
-                    travelFee=distance?.IsServiceable == true ? distance.TravelFee : (decimal?)null,
+                    maximumServiceDistanceKm=distance?.MaximumServiceDistanceKm,
+                    travelFee=distance != null && distance.ServiceZone != "Zone D" ? distance.TravelFee : (decimal?)null,
                     outsideCoverage=distance?.OriginLatitude != null && distance.ServiceZone == "Zone D",
                     travelTimeInsufficient=distance?.HasSufficientTravelTime == false,
                     serviceZone=distance?.ServiceZone,
                     isServiceable=eval.IsServiceable,
-                    requiresManualReview=eval.FeeStatus==VenueLocationPolicy.PendingReview
-                        || distance?.RequiresManualReview==true,
+                    requiresManualReview=distance?.RequiresManualReview==true,
                     estimatedTravelTimeMinutes=distance?.EstimatedTravelTimeMinutes,
+                    scheduleTravelTimeMinutes=distance?.ScheduleTravelTimeMinutes,
                     availableTravelTimeMinutes=distance?.AvailableTravelTimeMinutes,
                     usesPreviousEventLocation=distance?.UsesPreviousEventLocation ?? false,
                     serviceabilityReason=eval.Message,
+                    scheduleTravelReason=distance?.ScheduleTravelReason,
                     startingPointName=distance?.UsesPreviousEventLocation==true
-                        ? "Previous confirmed event" : distance?.StartingPointName
+                        ? "Previous reserved booking" : distance?.StartingPointName
                 });
             }
             catch (ArgumentException e)
@@ -374,7 +381,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             catch
             {
                 return StatusCode(503,new { success=false,
-                    message="Travel checks are temporarily unavailable. Please try again or enter your address manually." });
+                    message="Travel checks are temporarily unavailable. Please try again." });
             }
         }
 
@@ -476,14 +483,44 @@ namespace AriesMagicAppointmentSystem.Controllers
                     alternatives.Add(new { date = slot.ToString("yyyy-MM-dd"), time = slot.ToString("HH:mm:ss"),
                         label = slot.ToString("MMM d · h:mm tt", System.Globalization.CultureInfo.GetCultureInfo("en-PH")) });
             }
+            // Explain only the actual blocking category; never expose another client's details.
+            string? reasonCode = null;
+            string? unavailableMessage = null;
+            if (!available)
+            {
+                if (unavailableDates.Contains(requested.ToString("yyyy-MM-dd")))
+                {
+                    var dateBlocked = await _context.BlockedDates.AsNoTracking()
+                        .AnyAsync(b => b.Date.Date == requested.Date);
+                    reasonCode = dateBlocked ? "date-blocked" : "daily-capacity";
+                    unavailableMessage = dateBlocked
+                        ? "We are not accepting bookings on this date. Please choose another date."
+                        : "Our booking limit for this date has been reached. Please choose another date.";
+                }
+                else if (packages.Count == 0)
+                {
+                    reasonCode = "no-package";
+                    unavailableMessage = "No active package is available for this request. Please choose another package or try again later.";
+                }
+                else if (packages.All(p => occupied.Any(b => requested < b.EndTime && requested.AddHours(p.DurationInHours) > b.StartTime)))
+                {
+                    reasonCode = "reserved-overlap";
+                    unavailableMessage = "An existing reservation overlaps your requested event time. Please choose another date or time.";
+                }
+                else
+                {
+                    reasonCode = "turnaround-conflict";
+                    unavailableMessage = "The available packages would overlap a reserved event or leave too little time between events. Please choose another start time or date.";
+                }
+            }
             var status = !available ? "unavailable" : hasPendingReview ? "pending-review" : "available";
             var message = status switch
             {
-                "unavailable" => "Your selected schedule is unavailable.",
+                "unavailable" => unavailableMessage ?? "Your selected schedule is unavailable.",
                 "pending-review" => "A booking request for this time is awaiting administrative review. It is not a confirmed reservation.",
                 _ => "No confirmed or payment-locked schedule conflict was found at the time of checking."
             };
-            return Json(new { available, availableIds, alternatives, status, hasPendingReview, message });
+            return Json(new { available, availableIds, alternatives, status, hasPendingReview, message, reasonCode });
         }
 
         [Authorize(Roles = "Client")]
@@ -532,8 +569,12 @@ namespace AriesMagicAppointmentSystem.Controllers
                 try
                 {
                     var matches = await _geocodingService.SearchAsync(model.PartyVenue);
-                    var selected = matches.FirstOrDefault();
-                    if (selected == null || !_venueDistanceService.IsValidCoordinate(selected.Latitude, selected.Longitude))
+                    var selected = matches.FirstOrDefault(r => r.IsPrecise
+                        && string.Equals(r.DisplayName.Trim(), model.PartyVenue.Trim(), StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(r.CountryCode, "ph", StringComparison.OrdinalIgnoreCase)
+                        && VenueLocationPolicy.HasCoordinatePair(r.Latitude, r.Longitude)
+                        && VenueLocationPolicy.InPhilippines(r.Latitude, r.Longitude));
+                    if (selected == null)
                     {
                         ModelState.AddModelError(nameof(model.PartyVenue), "We could not find valid coordinates for this venue. Please enter a more complete address.");
                     }
@@ -714,8 +755,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return await ClientWizardViewAsync(model);
             }
             // Never trust client-posted distance, price or serviceability. Search selections
-            // are matched to the specific geocoder result; customer pins and manual addresses
-            // always require staff resolution before payment.
+            // are matched to the specific geocoder result and customer pins independently verified.
             VenueEvaluation evaluated;
             try
             {
@@ -729,7 +769,13 @@ namespace AriesMagicAppointmentSystem.Controllers
                 ModelState.AddModelError(nameof(model.PartyVenue), ex.Message);
                 return await ClientWizardViewAsync(model);
             }
-            if (!evaluated.IsServiceable)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
+                or System.Text.Json.JsonException or FormatException or InvalidOperationException)
+            {
+                ModelState.AddModelError(nameof(model.PartyVenue), "Location verification is temporarily unavailable. Please try again.");
+                return await ClientWizardViewAsync(model);
+            }
+            if (evaluated.Distance is null || !evaluated.IsServiceable)
             {
                 ModelState.AddModelError(nameof(model.PartyVenue), evaluated.Message);
                 return await ClientWizardViewAsync(model);
@@ -791,7 +837,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 Id = i.Id,
                 Name = i.Name,
 
-                // Display fixed â±2,000 deduction for removable inclusions.
+                // Display fixed ₱2,000 deduction for removable inclusions.
                 DeductionAmount = i.IsRemovable ? FixedInclusionDeduction : 0,
 
                 IsRemovable = i.IsRemovable,
@@ -871,6 +917,18 @@ namespace AriesMagicAppointmentSystem.Controllers
             if (await HasBookingConflict(startDateTime, endDateTime))
             {
                 ModelState.AddModelError("", "The selected time conflicts with an existing booking, including the 1-hour buffer.");
+                return await ClientWizardViewAsync(model);
+            }
+
+            // The geocoder was consulted before this transaction. Recheck both neighboring
+            // reservations against the verified coordinates without calling the provider under SQL locks.
+            var routeCandidate = new Booking { EventDate = model.EventDate.Date, StartTime = startDateTime,
+                EndTime = endDateTime, VenueLatitude = evaluated.Latitude, VenueLongitude = evaluated.Longitude };
+            var routeReservations = await ScheduleOccupancy().Where(b => b.EventDate.Date == model.EventDate.Date).ToListAsync();
+            var routeError = BookingSchedulePolicy.InsertionTravelError(routeCandidate, routeReservations, _venueDistanceService);
+            if (routeError != null)
+            {
+                ModelState.AddModelError("", routeError);
                 return await ClientWizardViewAsync(model);
             }
 
@@ -1064,6 +1122,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return User.IsInRole("Owner") ? View("OwnerDetails", booking) : View("StaffDetails", booking);
             }
 
+            ViewBag.CanRequestReschedule = await ReschedulePolicy.EligibilityErrorAsync(_context, booking, true, true) == null;
             ViewBag.IsScheduleUnavailable = (await GetUnavailableBookingIdsAsync(new[] { booking })).Contains(booking.Id);
             ViewBag.PaymentDeadline = await InitialPaymentWindowPolicy.GetDeadlineUtcAsync(_context, booking.Id);
             ViewBag.FinancialSummary = await _financialService.GetSummaryAsync(booking.Id);
@@ -1094,8 +1153,13 @@ namespace AriesMagicAppointmentSystem.Controllers
         [Authorize(Roles = "Staff,Owner")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> ResolveVenue(int id, double? latitude, double? longitude,
-            decimal? confirmedTravelFee, string? correctedAddress, string? reviewReason)
+            decimal? confirmedTravelFee, string? correctedAddress, string? reviewReason, bool confirmClientLocation = false)
         {
+            var legacy = await _context.Bookings.AsNoTracking().Where(b=>b.Id==id)
+                .Select(b=>new { b.VenueVerificationStatus, b.TravelFeeStatus }).FirstOrDefaultAsync();
+            if (legacy == null) return NotFound();
+            if (legacy.VenueVerificationStatus == null && VenueLocationPolicy.CanOpenPayment(legacy.TravelFeeStatus))
+                return await AttestLegacyVenueAsync(id, latitude, longitude, correctedAddress, reviewReason, confirmClientLocation);
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             var booking = await _context.Bookings.FirstOrDefaultAsync(x => x.Id == id);
             if (booking == null) return NotFound();
@@ -1121,6 +1185,13 @@ namespace AriesMagicAppointmentSystem.Controllers
                 TempData["Error"]=GetVenueServiceabilityError(distance);
                 return RedirectToAction(nameof(Details),new { id });
             }
+            // Staff resolve the location; the business-base bracket determines the fee.
+            // Reject stale or forged override values rather than silently changing a quote.
+            if (confirmedTravelFee.HasValue && confirmedTravelFee.Value != distance.TravelFee)
+            {
+                TempData["Error"]="The travel fee must match the fixed distance-based fee. Review the location and submit again.";
+                return RedirectToAction(nameof(Details),new { id });
+            }
             if (await _context.Payments.AnyAsync(x=>x.BookingId==id
                 && (x.Status == PaymentStatus.Pending || x.Status == PaymentStatus.Verified || x.Status == PaymentStatus.AdditionalEvidenceRequired)))
             {
@@ -1128,7 +1199,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return RedirectToAction(nameof(Details),new { id });
             }
             var oldTravelFee=booking.TravelFee;
-            var approvedFee=confirmedTravelFee ?? distance.TravelFee;
+            var approvedFee=distance.TravelFee;
             booking.TravelFee=approvedFee;
             booking.FinalPrice=Math.Max(0m,booking.FinalPrice-oldTravelFee+approvedFee);
             booking.DistanceKm=distance.DistanceKm;
@@ -1158,6 +1229,101 @@ namespace AriesMagicAppointmentSystem.Controllers
             await transaction.CommitAsync();
             TempData["Success"]="Venue reviewed. The customer must accept the updated booking quote before Staff can approve payment.";
             return RedirectToAction(nameof(Details),new { id });
+        }
+
+        // Older bookings have no verification metadata. A privileged reviewer may attest
+        // the client's actual location without repricing or changing the financial contract.
+        private async Task<IActionResult> AttestLegacyVenueAsync(int id, double? latitude, double? longitude,
+            string? address, string? reason, bool confirmed)
+        {
+            if (!confirmed || !VenueLocationPolicy.HasCoordinatePair(latitude, longitude)
+                || !VenueLocationPolicy.InPhilippines(latitude!.Value, longitude!.Value)
+                || string.IsNullOrWhiteSpace(address) || address.Trim().Length is < 5 or > 500
+                || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length is < 10 or > 700)
+            {
+                TempData["Error"] = "Confirm the venue with the client and provide a valid Philippine pin, venue description, and review reason.";
+                return RedirectToAction(nameof(Details), new { id });
+            }
+            var quote = _venueDistanceService.Calculate(latitude.Value, longitude.Value);
+            if (!quote.IsServiceable)
+            {
+                TempData["Error"] = GetVenueServiceabilityError(quote);
+                return RedirectToAction(nameof(Details), new { id });
+            }
+            var snapshot = await _context.Bookings.AsNoTracking().Where(b=>b.Id==id)
+                .Select(b=>new { b.EventDate, b.StartTime, b.EndTime, b.Status }).FirstOrDefaultAsync();
+            if (snapshot == null) return NotFound();
+            if (snapshot.EndTime <= snapshot.StartTime || snapshot.Status is not (BookingStatus.Pending
+                or BookingStatus.AwaitingDownpayment or BookingStatus.AwaitingVerification or BookingStatus.Confirmed))
+            {
+                TempData["Error"] = "This booking is not eligible for legacy venue confirmation.";
+                return RedirectToAction(nameof(Details), new { id });
+            }
+            var slot = new Booking { EventDate=snapshot.EventDate, StartTime=snapshot.StartTime, EndTime=snapshot.EndTime };
+            await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var scheduleLock = HttpContext.RequestServices.GetRequiredService<IScheduleApplicationLock>();
+            foreach (var date in BookingSchedulePolicy.LockDates(slot).Distinct().OrderBy(d=>d))
+            {
+                var acquired=await scheduleLock.AcquireAsync(date,HttpContext.RequestAborted);
+                if (!acquired.Acquired)
+                {
+                    TempData["Error"] = acquired.ErrorMessage ?? "The schedule is being updated. Please try again.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+            }
+            var booking=await _context.Bookings.FirstOrDefaultAsync(b=>b.Id==id);
+            if (booking == null) return NotFound();
+            if (booking.EventDate!=snapshot.EventDate || booking.StartTime!=snapshot.StartTime
+                || booking.EndTime!=snapshot.EndTime || booking.Status!=snapshot.Status
+                || booking.VenueVerificationStatus!=null || !VenueLocationPolicy.CanOpenPayment(booking.TravelFeeStatus))
+            {
+                TempData["Error"] = "The booking changed while it was being reviewed. Refresh and try again.";
+                return RedirectToAction(nameof(Details), new { id });
+            }
+            if (await PaymentCompetitionMutationGuard.HasUnallocatedClaimAsync(_context, id, HttpContext.RequestAborted))
+            {
+                TempData["Error"] = "The payment claim is still being reviewed. Resolve it before changing the venue.";
+                return RedirectToAction(nameof(Details), new { id });
+            }
+            var occupied = BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking());
+            if (await BookingSchedulePolicy.Conflicts(occupied,id,booking.StartTime,booking.EndTime).AnyAsync())
+            {
+                TempData["Error"] = "The current schedule conflicts with another reserved booking. Resolve the schedule before confirming this venue.";
+                return RedirectToAction(nameof(Details), new { id });
+            }
+            var candidate=new Booking { Id=id, EventDate=booking.EventDate, StartTime=booking.StartTime, EndTime=booking.EndTime,
+                VenueLatitude=latitude, VenueLongitude=longitude };
+            var peers=await occupied.Where(b=>b.Id!=id && b.EventDate.Date==booking.EventDate.Date).ToListAsync();
+            var routeError=BookingSchedulePolicy.InsertionTravelError(candidate,peers,_venueDistanceService);
+            if (routeError!=null)
+            {
+                TempData["Error"] = routeError;
+                return RedirectToAction(nameof(Details), new { id });
+            }
+            var actor=User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "Unknown";
+            var at=DateTime.UtcNow;
+            booking.PartyVenue=address.Trim();
+            booking.VenueLatitude=latitude;
+            booking.VenueLongitude=longitude;
+            booking.DistanceKm=quote.DistanceKm;
+            booking.ServiceZone=quote.ServiceZone;
+            booking.IsServiceable=true;
+            booking.RequiresManualReview=false;
+            booking.VenueVerificationStatus=VenueLocationPolicy.StaffVerified;
+            booking.VenueStaffReviewedAtUtc=at;
+            // Deliberately leave TravelFeeStatus, TravelFee, FinalPrice, status and payments unchanged.
+            var note=$"[{at:O}] Legacy venue confirmed with client by {actor}: {reason.Trim()} (straight-line distance {quote.DistanceKm:N2} km). Existing financial terms preserved.";
+            booking.InternalNotes=string.IsNullOrWhiteSpace(booking.InternalNotes) ? note : booking.InternalNotes+"\n"+note;
+            _context.BookingTimelines.Add(new BookingTimeline { BookingId=id, EventType="LegacyVenueReviewed",
+                Notes=note, CreatedAt=at });
+            await _context.SaveChangesAsync();
+            await _activityService.LogAsync(SystemActivityType.BookingVenueReviewed,
+                $"Legacy booking #{id} venue confirmed with client; existing financial terms preserved.",
+                actor, User.Identity?.Name, id.ToString(), "Booking", new { BookingId=id, ReviewReason=reason.Trim(),
+                    Latitude=latitude, Longitude=longitude, DistanceKm=quote.DistanceKm, TimestampUtc=at });
+            await transaction.CommitAsync();
+            TempData["Success"] = "Venue confirmed. The existing booking status, price, and payments were preserved.";
+            return RedirectToAction(nameof(Details), new { id });
         }
 
         [HttpPost]
@@ -1232,7 +1398,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            if (!VenueLocationPolicy.CanOpenPayment(booking.TravelFeeStatus))
+            if (!VenueLocationPolicy.CanOpenPayment(booking, _venueDistanceService))
             {
                 TempData["Error"]="The venue and travel quote must be reviewed and accepted before payment can be enabled.";
                 return RedirectToAction(nameof(Details),new { id });
@@ -1442,14 +1608,41 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return ReturnToBooking();
             }
 
+            // Establish the date-lock footprint without holding database locks, then recheck it
+            // after acquiring the transaction-owned schedule locks.
+            var snapshot = await _context.Bookings.AsNoTracking().Where(b => b.Id == id)
+                .Select(b => new { b.EventDate, b.StartTime, b.EndTime }).SingleOrDefaultAsync();
+            if (snapshot == null) return NotFound();
+            var slot = new Booking { EventDate = snapshot.EventDate, StartTime = snapshot.StartTime, EndTime = snapshot.EndTime };
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var scheduleLock = HttpContext.RequestServices.GetRequiredService<IScheduleApplicationLock>();
+            foreach (var date in BookingSchedulePolicy.LockDates(slot).Distinct().OrderBy(d => d))
+            {
+                var acquired = await scheduleLock.AcquireAsync(date, HttpContext.RequestAborted);
+                if (!acquired.Acquired)
+                {
+                    TempData["Error"] = acquired.ErrorMessage ?? "Schedule is being updated. Please try again.";
+                    return ReturnToBooking();
+                }
+            }
             var booking = await _context.Bookings.Include(b => b.Payments).SingleOrDefaultAsync(b => b.Id == id);
             if (booking == null)
                 return NotFound();
-            if (!BookingCancellationPolicy.IsOwnerCandidate(booking, FeedbackPolicy.BusinessNow)
+            if (booking.EventDate != snapshot.EventDate || booking.StartTime != snapshot.StartTime || booking.EndTime != snapshot.EndTime
+                || !BookingCancellationPolicy.IsOwnerCandidate(booking, FeedbackPolicy.BusinessNow)
+                || await PaymentCompetitionMutationGuard.HasUnallocatedClaimAsync(_context, booking.Id, HttpContext.RequestAborted)
                 || await BookingCancellationPolicy.HasOwnerCancellationConflictAsync(_context, booking.Id))
             {
                 TempData["Error"] = "This booking is no longer eligible for cancellation. Check its schedule, payment, refund, and change requests.";
+                return ReturnToBooking();
+            }
+
+            var occupied = await BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking())
+                .Where(b => b.Id != booking.Id && b.EventDate.Date == booking.EventDate.Date).ToListAsync();
+            var routeError = BookingSchedulePolicy.RemovalTravelError(booking, occupied, _venueDistanceService);
+            if (routeError != null)
+            {
+                TempData["Error"] = routeError;
                 return ReturnToBooking();
             }
 
@@ -1534,6 +1727,11 @@ namespace AriesMagicAppointmentSystem.Controllers
 
             var verifiedInitial = booking.Payments.Where(p => p.Status == PaymentStatus.Verified && p.InitialVerificationAtUtc.HasValue)
                 .OrderBy(p => p.InitialVerificationAtUtc).FirstOrDefault();
+            if (await PaymentCompetitionMutationGuard.HasUnallocatedClaimForDisplayAsync(_context, booking.Id, HttpContext.RequestAborted))
+            {
+                TempData["Error"] = "A payment claim is still being reviewed. Contact Staff before requesting cancellation.";
+                return RedirectToAction(nameof(MyBookings));
+            }
             if (booking.Payments.Any(p => p.Status is PaymentStatus.Pending or PaymentStatus.AdditionalEvidenceRequired)
                 || !BookingCancellationPolicy.IsClientDirectCancellationAllowed(booking, verifiedInitial, DateTime.UtcNow))
             {
@@ -1554,14 +1752,39 @@ namespace AriesMagicAppointmentSystem.Controllers
         {
             var appUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
 
+            var snapshot = await _context.Bookings.AsNoTracking()
+                .Where(b => b.Id == id && b.ApplicationUserId == appUserId)
+                .Select(b => new { b.EventDate, b.StartTime, b.EndTime }).SingleOrDefaultAsync();
+            if (snapshot == null) return NotFound();
+            var slot = new Booking { EventDate = snapshot.EventDate, StartTime = snapshot.StartTime, EndTime = snapshot.EndTime };
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var scheduleLock = HttpContext.RequestServices.GetRequiredService<IScheduleApplicationLock>();
+            foreach (var date in BookingSchedulePolicy.LockDates(slot).Distinct().OrderBy(d => d))
+            {
+                var acquired = await scheduleLock.AcquireAsync(date, HttpContext.RequestAborted);
+                if (!acquired.Acquired)
+                {
+                    TempData["Error"] = acquired.ErrorMessage ?? "Schedule is being updated. Please try again.";
+                    return RedirectToAction(nameof(MyBookings));
+                }
+            }
             var booking = await _context.Bookings.Include(b => b.Payments)
                 .FirstOrDefaultAsync(b => b.Id == id && b.ApplicationUserId == appUserId);
 
             if (booking == null) return NotFound();
+            if (booking.EventDate != snapshot.EventDate || booking.StartTime != snapshot.StartTime || booking.EndTime != snapshot.EndTime)
+            {
+                TempData["Error"] = "The booking schedule changed. Refresh and try again.";
+                return RedirectToAction(nameof(MyBookings));
+            }
 
             var verifiedInitial = booking.Payments.Where(p => p.Status == PaymentStatus.Verified && p.InitialVerificationAtUtc.HasValue)
                 .OrderBy(p => p.InitialVerificationAtUtc).FirstOrDefault();
+            if (await PaymentCompetitionMutationGuard.HasUnallocatedClaimAsync(_context, booking.Id, HttpContext.RequestAborted))
+            {
+                TempData["Error"] = "A payment claim is still being reviewed. Contact Staff before requesting cancellation.";
+                return RedirectToAction(nameof(MyBookings));
+            }
             if (booking.Payments.Any(p => p.Status is PaymentStatus.Pending or PaymentStatus.AdditionalEvidenceRequired)
                 || !BookingCancellationPolicy.IsClientDirectCancellationAllowed(booking, verifiedInitial, DateTime.UtcNow))
             {
@@ -1630,9 +1853,28 @@ namespace AriesMagicAppointmentSystem.Controllers
                 return RedirectToAction(nameof(Details), new { id });
             }
 
+            var snapshot = await _context.Bookings.AsNoTracking().Where(b => b.Id == id)
+                .Select(b => new { b.EventDate, b.StartTime, b.EndTime }).SingleOrDefaultAsync();
+            if (snapshot == null) return NotFound();
+            var slot = new Booking { EventDate = snapshot.EventDate, StartTime = snapshot.StartTime, EndTime = snapshot.EndTime };
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var scheduleLock = HttpContext.RequestServices.GetRequiredService<IScheduleApplicationLock>();
+            foreach (var date in BookingSchedulePolicy.LockDates(slot).Distinct().OrderBy(d => d))
+            {
+                var acquired = await scheduleLock.AcquireAsync(date, HttpContext.RequestAborted);
+                if (!acquired.Acquired)
+                {
+                    TempData["Error"] = acquired.ErrorMessage ?? "Schedule is being updated. Please try again.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+            }
             var booking = await _context.Bookings.Include(b => b.Payments).FirstOrDefaultAsync(b => b.Id == id);
             if (booking == null) return NotFound();
+            if (booking.EventDate != snapshot.EventDate || booking.StartTime != snapshot.StartTime || booking.EndTime != snapshot.EndTime)
+            {
+                TempData["Error"] = "The booking schedule changed. Refresh and try again.";
+                return RedirectToAction(nameof(Details), new { id });
+            }
             var verifiedInitial = booking.Payments.Where(p => p.Status == PaymentStatus.Verified && p.InitialVerificationAtUtc.HasValue)
                 .OrderBy(p => p.InitialVerificationAtUtc).FirstOrDefault();
             var linkedRequestExists = booking.CancellationRequestMessageId.HasValue
@@ -1643,7 +1885,8 @@ namespace AriesMagicAppointmentSystem.Controllers
                      || (m.RelatedBookingId == booking.Id &&
                          m.Conversation.ConversationType == ConversationTypes.ClientSupport &&
                          m.Conversation.SupportClientId == booking.ApplicationUserId)));
-            if (!ClientCancellableStatuses.Contains(booking.Status) || booking.RefundEligible
+            if (await PaymentCompetitionMutationGuard.HasUnallocatedClaimAsync(_context, booking.Id, HttpContext.RequestAborted)
+                || !ClientCancellableStatuses.Contains(booking.Status) || booking.RefundEligible
                 || booking.Payments.Any(p => p.Status is PaymentStatus.Pending or PaymentStatus.AdditionalEvidenceRequired)
                 || verifiedInitial == null || booking.Status is BookingStatus.Cancelled or BookingStatus.Completed
                 || !linkedRequestExists
@@ -1724,91 +1967,95 @@ namespace AriesMagicAppointmentSystem.Controllers
             double venueLatitude,
             double venueLongitude)
         {
+            // The official travel quote is always measured from the configured Aries Magic base.
+            // A preceding reserved booking is used only for schedule feasibility, never for pricing.
+            var baseQuote = _venueDistanceService.Calculate(venueLatitude, venueLongitude);
+            if (!baseQuote.IsServiceable)
+                return baseQuote;
+
             var requestedStart = eventDate.Date.Add(startTime);
-            var previousBooking = await _context.Bookings
-                .Where(b => b.Status == BookingStatus.Confirmed
-                            && b.EventDate.Date == eventDate.Date
-                            && b.StartTime < requestedStart)
-                .OrderByDescending(b => b.StartTime)
-                .FirstOrDefaultAsync();
+            var previousBooking = await BookingSchedulePolicy.PreviousReservations(
+                ScheduleOccupancy(), eventDate, requestedStart).FirstOrDefaultAsync();
 
             if (previousBooking == null)
-            {
-                return _venueDistanceService.Calculate(venueLatitude, venueLongitude);
-            }
+                return baseQuote;
 
-            var availableTravelTimeMinutes = Math.Max(
-                0,
+            var availableTravelTimeMinutes = Math.Max(0,
                 (int)Math.Floor((requestedStart - previousBooking.EndTime).TotalMinutes));
 
             if (previousBooking.VenueLatitude is not double originLatitude
                 || previousBooking.VenueLongitude is not double originLongitude
-                || !_venueDistanceService.IsValidCoordinate(originLatitude, originLongitude))
+                || !VenueLocationPolicy.HasCoordinatePair(originLatitude, originLongitude)
+                || !VenueLocationPolicy.InPhilippines(originLatitude, originLongitude))
             {
+                const string reason = "The preceding reserved booking has no verified venue location, so travel time cannot be confirmed. Please select another time.";
                 return new VenueDistanceResult
                 {
+                    DistanceKm = baseQuote.DistanceKm,
+                    TravelFee = baseQuote.TravelFee,
+                    ServiceZone = baseQuote.ServiceZone,
                     IsServiceable = false,
-                    ServiceZone = "Not available",
-                    MaximumServiceDistanceKm = 0,
+                    RequiresManualReview = false,
+                    MaximumServiceDistanceKm = baseQuote.MaximumServiceDistanceKm,
+                    EstimatedTravelTimeMinutes = baseQuote.EstimatedTravelTimeMinutes,
                     AvailableTravelTimeMinutes = availableTravelTimeMinutes,
                     UsesPreviousEventLocation = true,
                     HasSufficientTravelTime = false,
-                    StartingPointName = previousBooking.PartyVenue,
-                    ServiceabilityReason = "The preceding confirmed event has no verified venue location, so travel time cannot be confirmed. Please select another time."
+                    ServiceabilityReason = reason,
+                    ScheduleTravelReason = reason,
+                    OriginLatitude = baseQuote.OriginLatitude,
+                    OriginLongitude = baseQuote.OriginLongitude,
+                    StartingPointName = baseQuote.StartingPointName
                 };
             }
 
-            var route = _venueDistanceService.Calculate(originLatitude, originLongitude, venueLatitude, venueLongitude);
-            var hasSufficientTravelTime = route.EstimatedTravelTimeMinutes <= availableTravelTimeMinutes;
+            var scheduleRoute = _venueDistanceService.Calculate(
+                originLatitude, originLongitude, venueLatitude, venueLongitude);
+            var hasSufficientTravelTime = scheduleRoute.EstimatedTravelTimeMinutes <= availableTravelTimeMinutes;
+            var scheduleReason = hasSufficientTravelTime
+                ? null
+                : "There is not enough travel time from the preceding reserved booking to the selected start time. Please select another time or venue.";
 
             return new VenueDistanceResult
             {
-                DistanceKm = route.DistanceKm,
-                TravelFee = route.TravelFee,
-                ServiceZone = route.ServiceZone,
-                IsServiceable = route.IsServiceable && hasSufficientTravelTime,
-                RequiresManualReview = route.RequiresManualReview && hasSufficientTravelTime,
-                MaximumServiceDistanceKm = route.MaximumServiceDistanceKm,
-                EstimatedTravelTimeMinutes = route.EstimatedTravelTimeMinutes,
+                // Pricing fields remain the office-to-venue quote.
+                DistanceKm = baseQuote.DistanceKm,
+                TravelFee = baseQuote.TravelFee,
+                ServiceZone = baseQuote.ServiceZone,
+                IsServiceable = baseQuote.IsServiceable && hasSufficientTravelTime,
+                RequiresManualReview = baseQuote.RequiresManualReview && hasSufficientTravelTime,
+                MaximumServiceDistanceKm = baseQuote.MaximumServiceDistanceKm,
+                EstimatedTravelTimeMinutes = baseQuote.EstimatedTravelTimeMinutes,
+                ScheduleTravelTimeMinutes = scheduleRoute.EstimatedTravelTimeMinutes,
                 AvailableTravelTimeMinutes = availableTravelTimeMinutes,
                 UsesPreviousEventLocation = true,
                 HasSufficientTravelTime = hasSufficientTravelTime,
-                OriginLatitude = route.OriginLatitude,
-                OriginLongitude = route.OriginLongitude,
-                StartingPointName = previousBooking.PartyVenue,
-                ServiceabilityReason = hasSufficientTravelTime
-                    ? null
-                    : "There is not enough travel time from the preceding confirmed event to the selected start time. Please select another time or venue."
+                ServiceabilityReason = scheduleReason ?? baseQuote.ServiceabilityReason,
+                ScheduleTravelReason = scheduleReason,
+                OriginLatitude = baseQuote.OriginLatitude,
+                OriginLongitude = baseQuote.OriginLongitude,
+                StartingPointName = baseQuote.StartingPointName
             };
         }
-
         private static string GetVenueServiceabilityError(VenueDistanceResult distance)
         {
             return distance.ServiceabilityReason
                    ?? $"This venue is outside the maximum service distance of {distance.MaximumServiceDistanceKm:0.##} KM. Please select another venue or contact Aries Magic for assistance.";
         }
 
-        private IQueryable<Booking> PaymentLockedBookings() => _context.Payments.AsNoTracking()
-            .Where(p => p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Verified)
-            .Where(p => p.Booking != null)
-            .Select(p => p.Booking!)
-            .Where(b => b.Status != BookingStatus.Cancelled || b.CancellationSource != BookingCancellationPolicy.OwnerCancellationSource);
+        private IQueryable<Booking> PaymentLockedBookings() =>
+            BookingSchedulePolicy.PaymentLockedBookings(_context.Payments.AsNoTracking());
 
-        private IQueryable<Booking> ScheduleOccupancy()
-        {
-            var lockedIds = PaymentLockedBookings().Select(booking => booking.Id);
-            return _context.Bookings.AsNoTracking()
-                .Where(booking => booking.Status == BookingStatus.Confirmed || lockedIds.Contains(booking.Id));
-        }
+        private IQueryable<Booking> ScheduleOccupancy() =>
+            BookingSchedulePolicy.ScheduleOccupancy(
+                _context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking());
 
         private static bool OverlapsWithBuffer(DateTime start, DateTime end, DateTime existingStart, DateTime existingEnd) =>
-            start < existingEnd.AddHours(BookingRules.TurnaroundHours) && end.AddHours(BookingRules.TurnaroundHours) > existingStart;
+            BookingSchedulePolicy.OverlapsWithBuffer(start, end, existingStart, existingEnd);
 
         private async Task<bool> HasBookingConflict(DateTime requestedStart, DateTime requestedEnd, int? ignoreBookingId = null)
         {
-            var earliestEnd = requestedStart.AddHours(-BookingRules.TurnaroundHours);
-            return await ScheduleOccupancy().AnyAsync(b => b.Id != ignoreBookingId
-                && b.EndTime > earliestEnd && b.StartTime < requestedEnd.AddHours(BookingRules.TurnaroundHours));
+            return await BookingSchedulePolicy.Conflicts(ScheduleOccupancy(), ignoreBookingId, requestedStart, requestedEnd).AnyAsync();
         }
 
         private async Task<bool> HasReachedDailyConfirmedLimit(DateTime eventDate)

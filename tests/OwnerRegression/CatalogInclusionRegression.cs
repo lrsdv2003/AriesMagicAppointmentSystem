@@ -21,9 +21,11 @@ static class CatalogInclusionRegression
     public static async Task RunAsync(ApplicationDbContext db, Action<bool,string> check)
     {
         var connection = new SqlConnectionStringBuilder(db.Database.GetDbConnection().ConnectionString);
-        if (!(connection.DataSource == "." || connection.DataSource.StartsWith(@"(localdb)\", StringComparison.OrdinalIgnoreCase))
-            || !connection.InitialCatalog.StartsWith("AriesOwnerRegression_", StringComparison.Ordinal)
-            || !connection.IntegratedSecurity)
+        var legacyFixture = (connection.DataSource == "." || connection.DataSource.StartsWith(@"(localdb)\", StringComparison.OrdinalIgnoreCase))
+            && connection.InitialCatalog.StartsWith("AriesOwnerRegression_", StringComparison.Ordinal);
+        var retainedFixture = string.Equals(connection.DataSource, @".\MSSQLSERVER01", StringComparison.OrdinalIgnoreCase)
+            && Regex.IsMatch(connection.InitialCatalog, @"\AAriesMagic_IntegrationTest_[0-9a-f]{32}\z");
+        if (!(legacyFixture || retainedFixture) || !connection.IntegratedSecurity)
             throw new InvalidOperationException("Catalog fixtures require the isolated Owner regression database.");
 
         var fixtures = Enumerable.Range(0,3).Select(index => new Service {

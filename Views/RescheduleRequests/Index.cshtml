@@ -6,9 +6,9 @@
     var canDecide = User.CanApproveRescheduleRequests();
     var staffOnly = User.IsInRole("Staff") && !User.IsInRole("Owner");
     string BookingCode(Booking booking) => $"BK-{booking.CreatedAt.Year}-{booking.Id:D3}";
-    DateTime? OriginalDate(RescheduleRequest request) => request.OriginalDate ?? (request.Status == RescheduleRequestStatus.Pending ? request.Booking?.EventDate : null);
-    DateTime? OriginalStart(RescheduleRequest request) => request.OriginalStartTime ?? (request.Status == RescheduleRequestStatus.Pending ? request.Booking?.StartTime : null);
-    DateTime? OriginalEnd(RescheduleRequest request) => request.OriginalEndTime ?? (request.Status == RescheduleRequestStatus.Pending ? request.Booking?.EndTime : null);
+    DateTime? OriginalDate(RescheduleRequest request) => request.OriginalDate;
+    DateTime? OriginalStart(RescheduleRequest request) => request.OriginalStartTime;
+    DateTime? OriginalEnd(RescheduleRequest request) => request.OriginalEndTime;
     string AvailabilityClass(string state) => state switch {
         "Available" => "reschedule-availability-available",
         "Processed" => "reschedule-availability-processed",
@@ -151,7 +151,7 @@
                         var originalDisplay = originalDate.HasValue && originalStart.HasValue && originalEnd.HasValue
                             ? $"{originalDate.Value:MMMM dd, yyyy}|{originalStart.Value:hh:mm tt} – {originalEnd.Value:hh:mm tt}"
                             : "Historical original schedule unavailable|—";
-                        var requestedDisplay = $"{request.RequestedDate:MMMM dd, yyyy}|{request.RequestedStartTime:hh:mm tt} – {request.RequestedEndTime:hh:mm tt}";
+                        var requestedDisplay = $"{request.RequestedDate:MMMM dd, yyyy}|{request.RequestedStartTime:hh:mm tt} – {request.RequestedEndTime:MMM dd, hh:mm tt}";
                         <tr>
                             <td data-label="Booking"><strong class="staff-booking-code">@bookingCode</strong></td>
                             <td data-label="Client"><strong>@(booking.Client?.FullName ?? "Unknown client")</strong></td>
@@ -192,7 +192,7 @@
                                 }
                             </td>
                             <td data-label="Requested on"><time datetime="@request.CreatedAt.ToString("O")">@request.CreatedAt.ToString("MMM d, yyyy")</time></td>
-                            <td data-label="Status"><span class="status-badge @StatusClass(request.Status)">@request.Status</span></td>
+                            <td data-label="Status"><span class="status-badge @StatusClass(request.Status)">@request.Status</span>@if(staffOnly && request.Status == RescheduleRequestStatus.Pending && !item.Availability.IsAvailable){<small class="d-block mt-1">@item.Availability.State</small>}</td>
                             <td data-label="Actions" class="text-end">
                                 <a asp-action="Details" asp-route-id="@request.Id" class="btn btn-sm btn-primary staff-final-details-action"><i class="bi bi-eye" aria-hidden="true"></i> View Details</a>
                             </td>
@@ -215,7 +215,7 @@
                     var originalStart = OriginalStart(request);
                     var originalEnd = OriginalEnd(request);
                     var originalText = originalDate.HasValue && originalStart.HasValue && originalEnd.HasValue ? $"{originalDate.Value:MMM dd, yyyy} · {originalStart.Value:hh:mm tt} – {originalEnd.Value:hh:mm tt}" : "Historical original schedule unavailable";
-                    var requestedText = $"{request.RequestedDate:MMM dd, yyyy} · {request.RequestedStartTime:hh:mm tt} – {request.RequestedEndTime:hh:mm tt}";
+                    var requestedText = $"{request.RequestedDate:MMM dd, yyyy} · {request.RequestedStartTime:hh:mm tt} – {request.RequestedEndTime:MMM dd, hh:mm tt}";
                     <article class="staff-reschedule-card">
                         <div class="staff-reschedule-card-head"><div><strong class="staff-booking-code">@bookingCode</strong></div><span class="status-badge @StatusClass(request.Status)">@request.Status</span></div>
                         <small class="staff-round1-requested-at">Requested @request.CreatedAt.ToString("MMM d, yyyy")</small>

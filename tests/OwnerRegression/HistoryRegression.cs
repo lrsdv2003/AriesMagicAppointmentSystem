@@ -20,7 +20,7 @@ static class HistoryRegression
         services.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole>().AddEntityFrameworkStores<ApplicationDbContext>();
         await using var provider=services.BuildServiceProvider();
         var manager=provider.GetRequiredService<UserManager<ApplicationUser>>();
-        var history=new HistoryService(db,manager,new PaymentFinancialService(db));
+        var history=new HistoryService(db,manager,new PaymentFinancialService(db),ScheduleTestDependencies.Lock(db),ScheduleTestDependencies.Distance());
         var client=new User {FullName="History Fixture",Role="Client"};
         var package=new Service {Name="History Package",Price=10000};
         Booking Make(string status,int day)=>new(){Client=client,Service=package,PackageName=package.Name,Status=status,

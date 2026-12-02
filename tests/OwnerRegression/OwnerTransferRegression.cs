@@ -76,14 +76,14 @@ static class OwnerTransferRegression
   var block=await db.BlockedDates.SingleAsync(x=>x.Date==free);await calendar.UnblockDateAjax(block.Id);check(!await db.BlockedDates.AnyAsync(x=>x.Date==free),"Owner can unblock date through existing audited flow");
   check(booking.Status==BookingStatus.Confirmed&&booking.EventDate==day,"Availability administration preserves confirmed booking");
   // Independent SQL contexts race availability administration against actual payment confirmation.
-  var raceDay=day.AddDays(2);var raceBooking=new Booking{Client=client,Service=package,PackageName=package.Name,FinalPrice=10000,RequiredDownpayment=2000,EventDate=raceDay,StartTime=raceDay.AddHours(9),EndTime=raceDay.AddHours(12),Status=BookingStatus.AwaitingVerification};
+  var raceDay=day.AddDays(2);var raceBooking=new Booking{Client=client,Service=package,PackageName=package.Name,FinalPrice=10000,RequiredDownpayment=2000,EventDate=raceDay,StartTime=raceDay.AddHours(9),EndTime=raceDay.AddHours(12),Status=BookingStatus.AwaitingVerification,VenueLatitude = 14.58125, VenueLongitude = 121.1258, VenueVerificationStatus = VenueLocationPolicy.CustomerConfirmed, TravelFeeStatus = VenueLocationPolicy.Calculated, IsServiceable = true};
   var racePayment=new Payment{Booking=raceBooking,Amount=2000,Status=PaymentStatus.Pending};db.Add(racePayment);await db.SaveChangesAsync();
   var raceOptions=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(db.Database.GetConnectionString()).Options;
   async Task Race(bool blocking){
    await using var connection=new ApplicationDbContext(raceOptions);var request=new DefaultHttpContext{User=principal};
    try{
     if(blocking)await new CalendarController(connection,null!,new SystemActivityService(connection)){ControllerContext=new(){HttpContext=request}}.BlockDateAjax(new(){BlockDate=raceDay,BlockReason="Synthetic concurrent closure"});
-    else await new PaymentsController(connection,null!,null!,null!,null!,null!,new SystemActivityService(connection),new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),new PaymentFinancialService(connection)){ControllerContext=new(){HttpContext=request},TempData=new TempDataDictionary(request,new EmptyTempData())}.VerifyConfirmed(racePayment.Id,2000,null,null);
+    else await new PaymentsController(connection,null!,null!,null!,null!,null!,new SystemActivityService(connection),new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),new PaymentFinancialService(connection),ScheduleTestDependencies.Lock(connection),ScheduleTestDependencies.Distance()){ControllerContext=new(){HttpContext=request},TempData=new TempDataDictionary(request,new EmptyTempData())}.VerifyConfirmed(racePayment.Id,2000,null,null);
    }catch(Exception ex) when(Deadlock(ex)){/* A SQL deadlock victim rolls back; invariant is read afresh below. */}
   }
   await Task.WhenAll(Race(true),Race(false));

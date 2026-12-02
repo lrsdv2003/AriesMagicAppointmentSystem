@@ -14,7 +14,7 @@
     var canCancel = new[] { BookingStatus.Pending, BookingStatus.AwaitingDownpayment, BookingStatus.AwaitingVerification, BookingStatus.Confirmed }.Contains(Model.Status);
     var canDirectCancel = ViewBag.CanDirectCancel is bool direct && direct;
     var directCancelDeadline = ViewBag.CancellationDeadline as DateTime?;
-    var canReschedule = new[] { BookingStatus.Confirmed, BookingStatus.AwaitingDownpayment, BookingStatus.AwaitingVerification }.Contains(Model.Status);
+    var canReschedule = ViewBag.CanRequestReschedule is bool eligible && eligible;
     var pendingReschedule = Model.RescheduleRequests.Any(r => r.Status == RescheduleRequestStatus.Pending);
     var scheduleUnavailable = ViewBag.IsScheduleUnavailable is bool unavailable && unavailable;
     var travelPending = Model.TravelFeeStatus is VenueLocationPolicy.PendingReview or VenueLocationPolicy.AwaitingCustomerAcceptance;
@@ -26,7 +26,7 @@
 @if(TempData["Success"] is string changeSuccess){<div class="cn-notice" role="status">@changeSuccess</div>}
 @if (scheduleUnavailable || Model.Status != BookingStatus.Pending)
 {
-    <div class="cn-next-step" role="status">@(scheduleUnavailable ? "This time is no longer available. Request another schedule or message Staff before making a payment." : ClientBookingPresentation.NextAction(Model,finance))</div>
+    <div class="cn-next-step" role="status">@(scheduleUnavailable ? "This time is no longer available. Message Staff before making a payment." : ClientBookingPresentation.NextAction(Model,finance))</div>
 }
 @if(Model.Status==BookingStatus.AwaitingDownpayment && paymentDeadline.HasValue){
 <div class="ultra-payment-deadline" role="status"><strong>Initial payment proof deadline:</strong> @AriesMagicAppointmentSystem.Services.InitialPaymentWindowPolicy.FormatManila(paymentDeadline.Value) <span>Submit a valid receipt before the deadline. Owner verification can follow afterward.</span></div>
@@ -66,6 +66,14 @@
 <div class="cn-detail-layout">
 <section class="cn-event"><div class="cn-event-head"><div><span class="cn-reference">Your experience</span><h2>@Model.PackageName</h2></div><partial name="_StatusBadge" model="@(scheduleUnavailable ? "Schedule unavailable" : ClientBookingPresentation.Status(Model.Status))"/></div>
 <dl class="cn-facts"><div><dt>Event date</dt><dd>@Model.EventDate.ToString("dddd, MMMM d, yyyy")</dd></div><div><dt>Time</dt><dd>@Model.StartTime.ToString("h:mm tt")–@Model.EndTime.ToString("h:mm tt") @if(Model.EndTime.Date!=Model.StartTime.Date){<span>(@Model.EndTime.ToString("MMM d"))</span>}</dd></div><div><dt>Venue</dt><dd>@Model.PartyVenue</dd></div></dl>
+@if (Model.VenueVerificationStatus == null && VenueLocationPolicy.CanOpenPayment(Model.TravelFeeStatus)
+    && (Model.Status is BookingStatus.Pending or BookingStatus.AwaitingDownpayment or BookingStatus.AwaitingVerification or BookingStatus.Confirmed))
+{
+    <section class="cn-notice client-location-review-notice is-review-pending" role="status">
+        <div class="client-location-review-title"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i><strong>Confirm your event location</strong></div>
+        <p>Contact Staff to confirm the event address and map pin. Your existing price and payment records will not change when your location is confirmed.</p>
+    </section>
+}
 @if(travelPending){
 <section class="cn-notice client-location-review-notice @(Model.TravelFeeStatus == VenueLocationPolicy.PendingReview ? "is-review-pending" : "is-quote-awaiting")" role="status">
     <div class="client-location-review-title"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i><strong>@(Model.TravelFeeStatus == VenueLocationPolicy.PendingReview ? "Location Needs Staff Review" : "Revised Travel Quote Awaits Your Acceptance")</strong></div>
@@ -113,7 +121,7 @@
   else{
     <div class="client-details-records">
     @foreach(var request in Model.RescheduleRequests.OrderByDescending(r=>r.CreatedAt)){
-      <article class="client-details-record"><strong>@request.Status</strong><dl><div><dt>Requested schedule</dt><dd>@request.RequestedDate.ToString("MMM d, yyyy") · @request.RequestedStartTime.ToString("h:mm tt")</dd></div><div><dt>Reason</dt><dd>@request.Reason</dd></div>@if(!string.IsNullOrWhiteSpace(request.ClientFacingReason)){<div><dt>Staff response</dt><dd>@request.ClientFacingReason</dd></div>}</dl></article>
+      <article class="client-details-record"><strong>@request.Status</strong><dl><div><dt>Requested schedule</dt><dd>@request.RequestedStartTime.ToString("MMM d, yyyy h:mm tt") – @request.RequestedEndTime.ToString("MMM d, yyyy h:mm tt")</dd></div><div><dt>Reason</dt><dd>@request.Reason</dd></div>@if(!string.IsNullOrWhiteSpace(request.ClientFacingReason)){<div><dt>Staff response</dt><dd>@request.ClientFacingReason</dd></div>}</dl></article>
     }
     </div>
   }
@@ -135,7 +143,7 @@
  <p>Direct cancellation is available until @deadline.ToString("MMM d, h:mm tt") Manila time. Refund eligibility is reviewed separately.</p>
  <a asp-action="Cancel" asp-route-id="@Model.Id" class="cn-button cn-danger-action"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancel Booking</a>
 }
-@if(canReschedule && !pendingReschedule && finance?.TotalVerifiedPayments>0 && !scheduleUnavailable && !travelPending){
+@if(canReschedule){
  <a asp-controller="RescheduleRequests" asp-action="Create" asp-route-bookingId="@Model.Id" class="cn-button cn-secondary"><i class="bi bi-calendar2-week" aria-hidden="true"></i> Reschedule Booking</a>
 }
 @if(canPay && finance?.TotalVerifiedPayments<=0){
@@ -148,7 +156,7 @@
  @Html.AntiForgeryToken()<input type="hidden" name="bookingId" value="@Model.Id"/>
  <button class="cn-button cn-secondary" type="submit"><i class="bi bi-chat-dots" aria-hidden="true"></i> Message Staff</button>
 </form>
-@if(pendingReschedule){<p>A reschedule request is awaiting Staff review; your current schedule remains unchanged.</p>}
+@if(pendingReschedule){<p>@(Model.Status == BookingStatus.Confirmed ? "A reschedule request is awaiting Staff review; your current schedule remains unchanged." : "A pending reschedule needs Staff resolution. See the current booking status above.")</p>}
 @if(ViewBag.CanRequestCancellationReview is bool canRequest && canRequest){<p>Your 24-hour direct cancellation window has ended. Message Staff to discuss your situation.</p>}
 @if(ViewBag.HasRefundEligibility is bool canRefund && canRefund){<p>An eligible payment may be submitted for Owner refund review through <a asp-controller="Payments" asp-action="MyRefundRequests">Refund Requests</a>.</p>}
 </section>

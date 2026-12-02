@@ -19,12 +19,17 @@ namespace AriesMagicAppointmentSystem.Services
         private readonly ApplicationDbContext _context;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly IPaymentFinancialService _financialService;
+        private readonly IScheduleApplicationLock _scheduleLock;
+        private readonly IVenueDistanceService _venueDistanceService;
 
-        public HistoryService(ApplicationDbContext context, UserManager<ApplicationUser> userManager, IPaymentFinancialService financialService)
+        public HistoryService(ApplicationDbContext context, UserManager<ApplicationUser> userManager, IPaymentFinancialService financialService,
+            IScheduleApplicationLock scheduleLock, IVenueDistanceService venueDistanceService)
         {
             _context = context;
             _userManager = userManager;
             _financialService = financialService;
+            _scheduleLock = scheduleLock;
+            _venueDistanceService = venueDistanceService;
         }
 
         public async Task<int> ArchiveDueBookingsAsync()
@@ -32,13 +37,50 @@ namespace AriesMagicAppointmentSystem.Services
             var now = FeedbackPolicy.BusinessNow;
             var archivedCount = 0;
 
-            // 1) Confirmed bookings whose event has already ended automatically become Completed.
-            var overdueConfirmed = await _context.Bookings
+            // Snapshot the lock footprint without holding SQL row locks while waiting for the
+            // transaction-owned schedule lock. Each completion is an independent transaction.
+            var overdueConfirmed = await _context.Bookings.AsNoTracking()
                 .Where(b => b.Status == BookingStatus.Confirmed && b.EndTime < now)
+                .OrderBy(b => b.EventDate).ThenBy(b => b.StartTime).ThenBy(b => b.Id)
                 .ToListAsync();
 
-            foreach (var booking in overdueConfirmed)
+            foreach (var snapshot in overdueConfirmed)
             {
+                await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+                var acquired = true;
+                foreach (var date in BookingSchedulePolicy.LockDates(snapshot).Distinct().OrderBy(d => d))
+                {
+                    if (!(await _scheduleLock.AcquireAsync(date)).Acquired) { acquired = false; break; }
+                }
+                if (!acquired) continue;
+
+                var booking = await _context.Bookings.FirstOrDefaultAsync(b => b.Id == snapshot.Id);
+                if (booking == null) continue;
+                // The context may already track the entity. Reload after acquiring the lock
+                // so neither the footprint nor the status is taken from a stale tracked value.
+                await _context.Entry(booking).ReloadAsync();
+                if (_context.Entry(booking).State == EntityState.Detached
+                    || booking.Status != BookingStatus.Confirmed || booking.EndTime >= now
+                    || booking.EventDate != snapshot.EventDate || booking.StartTime != snapshot.StartTime
+                    || booking.EndTime != snapshot.EndTime) continue;
+
+                // A pending/verified payment may continue to occupy the slot after completion.
+                // Only an actual removal changes the neighboring route.
+                var remainsOccupied = await BookingSchedulePolicy.PaymentLockedBookings(_context.Payments.AsNoTracking())
+                    .AnyAsync(b => b.Id == booking.Id);
+                if (!remainsOccupied)
+                {
+                    var neighbors = await BookingSchedulePolicy.ScheduleOccupancy(
+                            _context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking())
+                        .Where(b => b.Id != booking.Id && b.EventDate.Date == booking.EventDate.Date).ToListAsync();
+                    if (BookingSchedulePolicy.RemovalTravelError(booking, neighbors, _venueDistanceService) != null)
+                        continue;
+                }
+
+                var trackedBefore = _context.ChangeTracker.Entries().Select(e => e.Entity).ToHashSet();
+                var wasCompletedLocked = booking.IsCompletedLocked;
+                try
+                {
                 booking.Status = BookingStatus.Completed;
                 booking.IsCompletedLocked = true;
 
@@ -58,6 +100,22 @@ namespace AriesMagicAppointmentSystem.Services
                     var internalIds = new HashSet<string>();
                     foreach (var role in new[] { "Owner" }) foreach (var user in await _userManager.GetUsersInRoleAsync(role)) if (user.IsActive) internalIds.Add(user.Id);
                     foreach (var uid in internalIds) _context.Notifications.Add(new Notification { UserId = uid, Title = "Completed Event - Balance Outstanding", Message = $"Booking BK-{booking.Id} completed with PHP {financial.RemainingBalance:N2} outstanding.", Link = $"/Bookings/Details/{booking.Id}", IsRead = false, CreatedAt = now });
+                }
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+                }
+                catch
+                {
+                    // Dashboard callers can catch a failure and reuse this context. Never
+                    // leave rolled-back completion/timeline/notification changes tracked.
+                    foreach (var entry in _context.ChangeTracker.Entries()
+                        .Where(e => (e.Entity is BookingTimeline || e.Entity is Notification) && !trackedBefore.Contains(e.Entity)).ToList())
+                        entry.State = EntityState.Detached;
+                    _context.Entry(booking).State = EntityState.Unchanged;
+                    booking.Status = BookingStatus.Confirmed;
+                    booking.IsCompletedLocked = wasCompletedLocked;
+                    _context.Entry(booking).State = EntityState.Unchanged;
+                    throw;
                 }
             }
 
@@ -113,7 +171,7 @@ namespace AriesMagicAppointmentSystem.Services
                 }
             }
 
-            if (archivedCount > 0 || overdueConfirmed.Count > 0)
+            if (archivedCount > 0)
             {
                 await _context.SaveChangesAsync();
             }

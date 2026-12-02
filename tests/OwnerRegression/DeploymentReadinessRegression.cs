@@ -76,7 +76,7 @@ static class DeploymentReadinessRegression
         byte[] bytes=[137,80,78,71,13,10,26,10,0,0,0,0];
         foreach(var path in new[]{privatePath,legacyPath}){Directory.CreateDirectory(Path.GetDirectoryName(path)!);await File.WriteAllBytesAsync(path,bytes);}
         var settings=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["PrivateStorage:RootPath"]=privateBase}).Build();
-        var controller=new PaymentsController(null!,environment,null!,null!,null!,null!,null!,settings,null!)
+        var controller=new PaymentsController(null!,environment,null!,null!,null!,null!,null!,settings,null!,null!,null!)
         { ControllerContext=new ControllerContext{HttpContext=new DefaultHttpContext()} };
         var serve=typeof(PaymentsController).GetMethod("ServeFinancialProof",BindingFlags.Instance|BindingFlags.NonPublic)!;
         foreach(var (stored,path) in new[]{(relative,privatePath),(legacy,legacyPath)})

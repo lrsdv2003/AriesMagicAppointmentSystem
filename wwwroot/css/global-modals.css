@@ -1,0 +1,227 @@
+/* Shared modal styles; generated from assets/styles/modules/modals.css. */
+
+/* ========== ORIGINAL: global-modals.css ========== */
+/* Shared presentation for the existing Bootstrap and native dialogs. */
+:root {
+  --aries-modal-bg: #061726;
+  --aries-modal-surface: #102d43;
+  --aries-modal-line: #8b7042;
+  --aries-modal-separator: #33495a;
+  --aries-modal-text: #f6f7f8;
+  --aries-modal-muted: #b8cada;
+  --aries-modal-gold: #e7bc6b;
+  --aries-modal-gold-hover: #f2cb80;
+  --aries-modal-danger: #b93f49;
+}
+
+/* Keep the framework responsible for visibility, backdrop and focus handling. */
+body .modal .modal-content,
+body:is(.internal-ui,.client-body) .modal .modal-content,
+body .comm-modal,
+body:is(.internal-ui,.client-body) .comm-modal,
+body dialog.cn-terms-dialog,
+body.client-concierge dialog.cn-terms-dialog,
+body dialog#cancellationConfirmation,
+body dialog#staffCancellationConfirmation,
+body dialog.wg-viewer,
+body dialog.wa-gallery-dialog,
+body dialog.cx-gallery-dialog,
+body dialog.aries-confirm-dialog {
+  color: var(--aries-modal-text) !important;
+  background: var(--aries-modal-bg) !important;
+  border: 1px solid var(--aries-modal-line) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 24px 70px rgb(0 0 0 / .55) !important;
+}
+
+body .modal .modal-content,
+body .comm-modal {
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+body .modal-dialog-scrollable .modal-content { overflow: hidden; }
+body .modal-dialog-scrollable .modal-content > form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+body .modal-dialog-scrollable .modal-body { overflow-y: auto; }
+body .modal-backdrop.show { opacity: .76; }
+body dialog.cn-terms-dialog::backdrop,
+body dialog#cancellationConfirmation::backdrop,
+body dialog#staffCancellationConfirmation::backdrop,
+body dialog.wg-viewer::backdrop,
+body dialog.wa-gallery-dialog::backdrop,
+body dialog.cx-gallery-dialog::backdrop,
+body dialog.aries-confirm-dialog::backdrop { background: rgb(0 6 14 / .76); }
+
+body .modal .modal-header,
+body .modal .modal-footer,
+body:is(.internal-ui,.client-body) .modal .modal-header,
+body:is(.internal-ui,.client-body) .modal .modal-footer {
+  position: sticky;
+  z-index: 2;
+  flex-shrink: 0;
+  gap: .75rem;
+  color: var(--aries-modal-text) !important;
+  background: var(--aries-modal-bg) !important;
+  border-color: var(--aries-modal-separator) !important;
+}
+body .modal .modal-header { top: 0; padding: 1.2rem 1.35rem; }
+body .modal .modal-footer { bottom: 0; padding: 1rem 1.35rem; }
+body .modal .modal-body { color: var(--aries-modal-text) !important; padding: 1.25rem 1.35rem; }
+body .modal .modal-title,
+body .modal .modal-header h1,
+body .modal .modal-header h2,
+body .modal .modal-header h3 { color: var(--aries-modal-text) !important; font-weight: 700; line-height: 1.3; }
+body .modal .modal-body > p,
+body .modal .modal-body > form > p,
+body .modal .form-label,
+body .modal .form-check-label { color: var(--aries-modal-text) !important; }
+body .modal .text-muted,
+body .modal .form-text,
+body .modal .owner-card-note { color: var(--aries-modal-muted) !important; }
+body .modal .btn-close { filter: invert(1) grayscale(1); opacity: .8; }
+body .modal .btn-close:hover { opacity: 1; }
+
+/* Controls are scoped to dialogs; map and proof content retain their own layout. */
+body .modal :is(.form-control,.form-select),
+body .comm-modal :is(.form-control,.form-select),
+body dialog.cn-terms-dialog :is(.form-control,.form-select) {
+  color: var(--aries-modal-text) !important;
+  background-color: #0d283d !important;
+  border-color: #607587 !important;
+  color-scheme: dark;
+}
+body .modal .form-select,
+body .comm-modal .form-select,
+body dialog.cn-terms-dialog .form-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23c8d6e1' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E") !important;
+}
+body .modal :is(.form-control,.form-select)::placeholder,
+body .comm-modal :is(.form-control,.form-select)::placeholder { color: #a4b7c5 !important; opacity: 1; }
+body .modal :is(.form-control,.form-select):focus,
+body .comm-modal :is(.form-control,.form-select):focus,
+body dialog.cn-terms-dialog :is(.form-control,.form-select):focus {
+  border-color: var(--aries-modal-gold) !important;
+  box-shadow: 0 0 0 .2rem rgb(231 188 107 / .25) !important;
+}
+body .modal .form-check-input:checked,
+body dialog.cn-terms-dialog input:checked { accent-color: var(--aries-modal-gold); }
+
+body :is(.modal,.comm-modal,dialog.cn-terms-dialog,dialog#cancellationConfirmation,dialog#staffCancellationConfirmation,dialog.aries-confirm-dialog) :is(button,a,input,select,textarea):focus-visible {
+  outline: 3px solid #f4cd7e !important;
+  outline-offset: 3px;
+}
+body .modal :is(.btn-primary,.btn-success),
+body.internal-ui.midnight-workspace .modal :is(.btn-primary,.btn-success),
+body.client-body.client-concierge .modal :is(.btn-primary,.btn-success),
+body .comm-modal :is(.btn-primary,.btn-success),
+body dialog.cn-terms-dialog :is(.cn-primary,.btn-primary),
+body dialog.aries-confirm-dialog .aries-confirm-accept {
+  background: var(--aries-modal-gold) !important;
+  border-color: var(--aries-modal-gold) !important;
+  color: #071827 !important;
+  font-weight: 700;
+}
+body .modal :is(.btn-primary,.btn-success):hover,
+body.internal-ui.midnight-workspace .modal :is(.btn-primary,.btn-success):hover,
+body.client-body.client-concierge .modal :is(.btn-primary,.btn-success):hover,
+body .comm-modal :is(.btn-primary,.btn-success):hover,
+body dialog.cn-terms-dialog :is(.cn-primary,.btn-primary):hover,
+body dialog.aries-confirm-dialog .aries-confirm-accept:hover {
+  background: var(--aries-modal-gold-hover) !important;
+  border-color: var(--aries-modal-gold-hover) !important;
+}
+body .modal :is(.btn-secondary,.btn-outline-secondary,.btn-outline-primary),
+body .comm-modal :is(.btn-secondary,.btn-outline-secondary),
+body dialog.cn-terms-dialog :is(.cn-secondary,.btn-outline-secondary),
+body dialog#cancellationConfirmation .btn-outline-secondary,
+body dialog#staffCancellationConfirmation .btn-outline-secondary,
+body dialog.aries-confirm-dialog .aries-confirm-cancel {
+  background: transparent !important;
+  border-color: #8193a1 !important;
+  color: var(--aries-modal-text) !important;
+}
+body .modal :is(.btn-secondary,.btn-outline-secondary,.btn-outline-primary):hover,
+body .comm-modal :is(.btn-secondary,.btn-outline-secondary):hover,
+body dialog.cn-terms-dialog :is(.cn-secondary,.btn-outline-secondary):hover,
+body dialog.aries-confirm-dialog .aries-confirm-cancel:hover { background: #1b3b50 !important; }
+body .modal :is(.btn-danger,.btn-outline-danger),
+body.internal-ui.midnight-workspace .modal :is(.btn-danger,.btn-outline-danger),
+body.client-body.client-concierge .modal :is(.btn-danger,.btn-outline-danger),
+body .comm-modal :is(.btn-danger,.btn-outline-danger),
+body dialog#cancellationConfirmation .btn-danger,
+body dialog#staffCancellationConfirmation .btn-danger,
+body dialog.aries-confirm-dialog.is-destructive .aries-confirm-accept {
+  color: #fff !important;
+  background: var(--aries-modal-danger) !important;
+  border-color: var(--aries-modal-danger) !important;
+}
+body .modal :is(.btn-danger,.btn-outline-danger):hover,
+body .comm-modal :is(.btn-danger,.btn-outline-danger):hover,
+body dialog#cancellationConfirmation .btn-danger:hover,
+body dialog#staffCancellationConfirmation .btn-danger:hover,
+body dialog.aries-confirm-dialog.is-destructive .aries-confirm-accept:hover {
+  background: #d24c56 !important;
+  border-color: #d24c56 !important;
+}
+body :is(.modal,.comm-modal,dialog.cn-terms-dialog,dialog.aries-confirm-dialog) :is(button,.btn):active:not(:disabled) { transform: translateY(1px); }
+body :is(.modal,.comm-modal,dialog.cn-terms-dialog,dialog.aries-confirm-dialog) :is(button,.btn):disabled { opacity: .55; cursor: not-allowed; }
+
+/* Common information cards formerly designed for a light modal surface. */
+body .modal :is(.staff-preview-grid > div,.reschedule-modal-schedule,.owner-confirm-impact,.owner-cancel-details) {
+  background: var(--aries-modal-surface) !important;
+  border-color: #466176 !important;
+  color: var(--aries-modal-text) !important;
+}
+body .modal :is(.staff-preview-grid > div,.reschedule-modal-schedule,.owner-confirm-impact,.owner-cancel-details) :is(strong,span,dt,dd) {
+  color: var(--aries-modal-text) !important;
+  overflow-wrap: anywhere;
+}
+
+/* Native dialogs without Bootstrap markup. Never apply this to the workspace drawer. */
+body dialog.cn-terms-dialog,
+body dialog#cancellationConfirmation,
+body dialog#staffCancellationConfirmation,
+body dialog.aries-confirm-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 1.35rem;
+}
+body dialog.cn-terms-dialog header,
+body dialog.aries-confirm-dialog .aries-confirm-header {
+  color: var(--aries-modal-text) !important;
+  background: var(--aries-modal-bg) !important;
+  border-bottom: 1px solid var(--aries-modal-separator) !important;
+}
+body dialog.cn-terms-dialog header { position: sticky; top: 0; z-index: 2; }
+body.client-concierge dialog.cn-booking-notice-dialog:not(#bookingAvailabilityNotice) > p { padding: 0 1.35rem; }
+body dialog.aries-confirm-dialog .aries-confirm-header { padding: 0 0 .9rem; margin: 0 0 1rem; }
+body dialog.aries-confirm-dialog .aries-confirm-header h2 { margin: 0; font-size: 1.2rem; }
+body dialog.aries-confirm-dialog .aries-confirm-body { line-height: 1.6; }
+body dialog.cn-terms-dialog > .cn-actions { position: sticky; bottom: 0; z-index: 1; background: var(--aries-modal-bg); }
+body dialog.cn-terms-dialog :is(h2,h3,legend),
+body dialog#cancellationConfirmation h2,
+body dialog#staffCancellationConfirmation h2,
+body dialog.aries-confirm-dialog :is(h2,h3) { color: var(--aries-modal-text) !important; }
+body dialog.cn-terms-dialog :is(p,label,legend),
+body dialog#cancellationConfirmation p,
+body dialog#staffCancellationConfirmation p,
+body dialog.aries-confirm-dialog p { color: var(--aries-modal-text); }
+body dialog.aries-confirm-dialog .aries-confirm-actions { display: flex; justify-content: flex-end; gap: .65rem; flex-wrap: wrap; }
+body dialog.aries-confirm-dialog :is(.aries-confirm-cancel,.aries-confirm-accept) { min-height: 44px; border-radius: 9px; padding: .65rem 1.1rem; border-style: solid; border-width: 1px; }
+
+@media (max-width: 600px) {
+  body .modal .modal-dialog { margin: .75rem; }
+  body .modal .modal-content { max-height: calc(100dvh - 1.5rem); }
+  body .modal :is(.modal-header,.modal-body,.modal-footer) { padding: 1rem; }
+  body .modal .modal-footer > * { min-height: 42px; }
+  body dialog.cn-terms-dialog,
+  body dialog#cancellationConfirmation,
+  body dialog#staffCancellationConfirmation,
+  body dialog.aries-confirm-dialog { max-width: calc(100vw - 1.5rem); max-height: calc(100dvh - 1.5rem); }
+  body dialog.aries-confirm-dialog .aries-confirm-actions > * { flex: 1 1 100%; }
+}

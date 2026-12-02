@@ -13,12 +13,25 @@ if(data&&booking&&label){
 }
 for(const link of document.querySelectorAll(".ultra-my-bookings-button")){
  const form=document.querySelector("#clientBookingWizard,#clientPaymentForm,#clientRescheduleForm");
- if(!form)continue;
- let dirty=false;
+ if(!form||link.dataset.ariesNavigationGuard==='true')continue;
+ link.dataset.ariesNavigationGuard='true';
+ let dirty=false,pending=false;
  form.addEventListener("input",()=>{dirty=true});
  form.addEventListener("change",()=>{dirty=true});
- link.addEventListener("click",event=>{
- if(dirty&&!window.confirm("Leave this form? Unsaved changes in your booking workflow will be lost.")){event.preventDefault();}
+ link.addEventListener("click",async event=>{
+ if(!dirty)return;
+ const message="Leave this form? Unsaved changes in your booking workflow will be lost.";
+ // Keep native browser behavior for modified clicks that open another tab/window.
+ if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0||!window.AriesConfirm){
+  if(!window.confirm(message))event.preventDefault();
+  return;
+ }
+ event.preventDefault();
+ if(pending)return;
+ pending=true;
+ const accepted=await window.AriesConfirm.ask(message,{title:"Leave this form?",acceptLabel:"Leave form"});
+ pending=false;
+ if(accepted&&link.isConnected){dirty=false;link.click();}
  });
 }
 })();

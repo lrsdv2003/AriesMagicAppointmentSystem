@@ -20,7 +20,7 @@
   function fillContext(){
    const item=context(booking.value);
    write("r2ContextId",item?.Reference||"Select a booking");
-   write("r2ContextDate",item?dateText(item.Date)+" · "+timeText(item.Start):"—");
+   write("r2ContextDate",item?dateText(item.Date)+" · "+timeText(item.Start)+"–"+timeText(item.End)+(item.EndDate!==item.Date?" ("+dateText(item.EndDate)+")":""):"—");
    write("r2ContextVenue",item?.Venue||"—");
    write("r2ContextPackage",item?.Package||"—");
    return item;
@@ -36,27 +36,30 @@
    reschedule.closest(".r2-reschedule-wizard")?.scrollIntoView({behavior:"smooth",block:"start"});
   }
   booking.addEventListener("change",fillContext);fillContext();
-  byId("r2ReviewReschedule")?.addEventListener("click",()=>{
+  const reviewButton=byId("r2ReviewReschedule");
+  reviewButton?.addEventListener("click",async()=>{
    for(const field of [booking,date,time,reason]){
     if(!field||!field.checkValidity()){field?.reportValidity();return}
    }
-   const status=byId("rescheduleAvailability");
-   if(status?.getAttribute("aria-busy")==="true"){
-    status.textContent="Finish checking availability before reviewing.";return;
-   }
-   if(date.validity.customError){date.reportValidity();return}
+   if(!reason.value.trim()){reason.setCustomValidity("Enter a reason for rescheduling.");reason.reportValidity();return;}
+   reviewButton.disabled=true;
+   let verified;
+   try{verified=await reschedule.rescheduleCheck?.();}finally{reviewButton.disabled=false;}
+   if(!verified||!reschedule.rescheduleAccepted?.())return;
    const item=fillContext();
    write("r2ResBooking",item?.Reference||booking.selectedOptions[0]?.textContent||"—");
-   write("r2ResCurrent",item?dateText(item.Date)+" · "+timeText(item.Start)+"–"+timeText(item.End):"—");
-   write("r2ResRequested",dateText(date.value)+" · "+timeText(time.value));
+   write("r2ResCurrent",item?dateText(item.Date)+" · "+timeText(item.Start)+"–"+timeText(item.End)+(item.EndDate!==item.Date?" ("+dateText(item.EndDate)+")":""):"—");
+   write("r2ResRequested",verified.start+" – "+verified.end+" (Manila time)");
    write("r2ResVenue",item?.Venue||"—");
    write("r2ResPackage",item?.Package||"—");
    write("r2ResReason",reason.value.trim()||"—");
    showReview(true);
   });
+  reason.addEventListener("input",()=>reason.setCustomValidity(""));
+  for(const field of [booking,date,time,reason])for(const event of ["input","change"])field.addEventListener(event,()=>{if(!review.hidden)showReview(false);});
   byId("r2BackToSchedule")?.addEventListener("click",()=>showReview(false));
   reschedule.addEventListener("submit",event=>{
-   if(review.hidden){event.preventDefault();byId("r2ReviewReschedule")?.click()}
+   if(review.hidden||!reschedule.rescheduleAccepted?.()){event.preventDefault();showReview(false);byId("r2ReviewReschedule")?.click()}
   },true);
  }
  const payment=byId("clientPaymentForm");

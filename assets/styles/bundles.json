@@ -2,6 +2,10 @@
   "formatVersion": 1,
   "generatedDirectory": "wwwroot/css",
   "modules": {
+    "modals.css": [
+      "global-modals.css",
+      "availability-modal.css"
+    ],
     "foundations.css": [
       "site.css",
       "tokens.css",
@@ -65,6 +69,14 @@
     ]
   },
   "bundles": {
+    "global-modals.css": {
+      "preamble": "/* Shared modal styles; generated from assets/styles/modules/modals.css. */\n\n",
+      "sections": [{ "source": "global-modals.css", "before": "\n", "after": "\n" }]
+    },
+    "availability-modal.css": {
+      "preamble": "/* Booking availability modal styles; generated from assets/styles/modules/modals.css. */\n\n",
+      "sections": [{ "source": "availability-modal.css", "before": "\n", "after": "\n" }]
+    },
     "site.css": {
       "preamble": "/* ARIES CSS PHASE 2 BUNDLE: site.css — exact-order source sections.\n   Source snapshots preserved in git history; do not reorder declarations.\n   Some legacy sections are repeated in role-specific bundles to preserve cascade. */\n\n",
       "sections": [

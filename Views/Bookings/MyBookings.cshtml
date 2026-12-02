@@ -44,9 +44,9 @@
  if(booking.Status==BookingStatus.Declined) filterStates.Add("declined");
  if(booking.Status==BookingStatus.Expired) filterStates.Add("expired");
  var deadline=paymentDeadlines.TryGetValue(booking.Id,out var currentDeadline)?currentDeadline:(DateTime?)null;
- var statusText=booking.Status==BookingStatus.Expired?"Expired":blocked?"Schedule unavailable":pendingChange!=null?"Reschedule requested":rejected?"Payment proof rejected":isConfirmed?"Booking confirmed":ClientBookingPresentation.Status(booking.Status);
+ var statusText=booking.Status==BookingStatus.Expired?"Expired":blocked?"Schedule unavailable":pendingChange!=null&&isConfirmed?"Reschedule requested":rejected?"Payment proof rejected":isConfirmed?"Booking confirmed":ClientBookingPresentation.Status(booking.Status);
  var statusTone=booking.Status==BookingStatus.Expired?"danger":blocked||rejected||booking.Status==BookingStatus.Cancelled||booking.Status==BookingStatus.Declined?"danger":pendingChange!=null||isAwaitingStaff||booking.Status==BookingStatus.AwaitingVerification?"warning":isConfirmed?"success":"neutral";
- var helper=booking.Status==BookingStatus.Expired?"This booking expired because no qualifying payment proof was submitted within 24 hours of Staff approval. Message Staff for assistance.":blocked?"This event schedule is no longer available. Review the booking before proceeding.":pendingChange!=null?"Staff will review your reschedule request. Your current booking schedule stays in place until approval.":rejected?"Your proof was not accepted. Check the review reason and upload a new eligible proof if permitted.":isVerifiedConfirmed?"Your verified payment has secured this event. Any remaining balance follows your booking payment policy.":isConfirmed?"This booking is marked confirmed, but no verified payment was recorded. Contact Staff if this is unexpected.":ClientBookingPresentation.NextAction(booking,finance);
+ var helper=booking.Status==BookingStatus.Expired?"This booking expired because no qualifying payment proof was submitted within 24 hours of Staff approval. Message Staff for assistance.":blocked?"This event schedule is no longer available. Review the booking before proceeding.":pendingChange!=null&&isConfirmed?"Staff will review your reschedule request. Your current booking schedule stays in place until approval.":rejected?"Your proof was not accepted. Check the review reason and upload a new eligible proof if permitted.":isVerifiedConfirmed?"Your verified payment has secured this event. Any remaining balance follows your booking payment policy.":isConfirmed?"This booking is marked confirmed, but no verified payment was recorded. Contact Staff if this is unexpected.":ClientBookingPresentation.NextAction(booking,finance);
  var canAction=!string.IsNullOrWhiteSpace(nextAction.Href)&&!nextAction.Href.EndsWith($"/Details/{booking.Id}",StringComparison.OrdinalIgnoreCase);
  <article class="r2-booking-card cr-booking-item" data-group="@(isActive?"active":"past")" data-status="@string.Join(" ",filterStates)">
   <div class="r2-booking-header">
@@ -69,8 +69,8 @@
     @if(pendingChange!=null){
      <h3><i class="bi bi-calendar2-week" aria-hidden="true"></i> Reschedule details</h3>
      <dl><div><dt>Current schedule</dt><dd>@booking.EventDate.ToString("MMM d, yyyy") · @booking.StartTime.ToString("h:mm tt")</dd></div>
-     <div><dt>Requested schedule</dt><dd>@pendingChange.RequestedDate.ToString("MMM d, yyyy") · @pendingChange.RequestedStartTime.ToString("h:mm tt")</dd></div>
-     <div><dt>Review status</dt><dd><span class="r2-mini-status r2-mini-warning">Pending Staff review</span></dd></div></dl>
+     <div><dt>Requested schedule</dt><dd>@pendingChange.RequestedStartTime.ToString("MMM d, yyyy h:mm tt") – @pendingChange.RequestedEndTime.ToString("MMM d, yyyy h:mm tt")</dd></div>
+     <div><dt>Review status</dt><dd><span class="r2-mini-status r2-mini-warning">@(isConfirmed ? "Pending Staff review" : "Needs Staff resolution")</span></dd></div></dl>
     }else if(rejected && lastPayment!=null){
      <h3><i class="bi bi-receipt" aria-hidden="true"></i> Payment review</h3>
      <dl><div><dt>Submitted amount</dt><dd>₱@lastPayment.Amount.ToString("N2")</dd></div>

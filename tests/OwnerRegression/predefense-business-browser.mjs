@@ -38,14 +38,17 @@ try{
  const freshDate=new Date(info.requestedDate+'T12:00:00');
  freshDate.setDate(freshDate.getDate()+30);
  const freshDateValue=[freshDate.getFullYear(),String(freshDate.getMonth()+1).padStart(2,'0'),String(freshDate.getDate()).padStart(2,'0')].join('-');
- await client.click('[data-location-method="Manual"]');
  await change(client,'#EventDate',freshDateValue);
  await change(client,'#StartTime','15:00');
- await change(client,'#ManualStreet','Synthetic Test Street');
- await change(client,'#ManualCity','Taguig City');
- await change(client,'#ManualProvince','Metro Manila');
+ await change(client,'#PartyVenue','Synthetic business venue, Philippines');
+ await client.click('#findVenue');
+ await client.waitForSelector('#venueResults button');
+ await client.$eval('#venueResults',el=>[...el.querySelectorAll('button')].find(b=>b.textContent.includes('Synthetic business venue')).click());
  await client.click('#CustomerConfirmedLocation');
+ await client.waitForFunction(()=>!document.querySelector('#checkLocation').disabled && document.querySelector('#locationResult').dataset.state==='success',{timeout:15000});
  await client.click('#checkLocation');
+ await client.waitForSelector('#bookingAvailabilityNotice[data-mode="summary"][open]',{timeout:15000});
+ await client.click('#closeAvailabilityNotice');
  const firstStep=await client.waitForFunction(()=>!document.querySelector('section[data-step="1"]').hidden || document.querySelector('#wizardError')?.textContent,{timeout:14000});
  const locationState=await client.evaluate(()=>({
    secondStepVisible:!document.querySelector('section[data-step="1"]').hidden,
@@ -53,7 +56,7 @@ try{
    result:document.querySelector('#locationResult')?.textContent
  }));
  console.log('CLIENT_WIZARD_LOCATION',JSON.stringify(locationState));
- mark(locationState.secondStepVisible,'Real Client manual-location and schedule check advances to package step');
+ mark(locationState.secondStepVisible,'Real Client unified venue and schedule check advances to package step');
  const packageChoice='[name="ServiceId"][value="'+info.packageId+'"]';
  await client.click(packageChoice);
  await client.click('section[data-step="1"] button[data-next]');
@@ -92,6 +95,7 @@ try{
  await client.type('#Reason','Test fixture schedule conflicts with an unrelated appointment.');
  await client.waitForFunction(()=>document.getElementById('rescheduleAvailability')?.getAttribute('aria-busy')!=='true',{timeout:15000});
  await client.click('#r2ReviewReschedule');
+ await client.waitForFunction(()=>!document.getElementById('r2RescheduleReview').hidden);
  mark(await client.$eval('#r2RescheduleReview',e=>!e.hidden),'Client sees actual reschedule review');
  await shot(client,'reschedule-client-review');
  await submitViaVisibleButton(client,'#submitRescheduleBtn');

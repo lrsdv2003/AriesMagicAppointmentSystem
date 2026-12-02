@@ -64,8 +64,9 @@ internal static class OwnerArchivesHttpChecks
                   !firstTable.Contains("data-label=\"Actions\"",StringComparison.Ordinal) &&
                   !firstTable.Contains("data-label=\"Type\"",StringComparison.Ordinal),
                   "Archives shows precisely five requested column headings, with no actor/type/actions column");
-            check(firstTable.Contains("10:00 AM",StringComparison.Ordinal) &&
-                  firstTable.Contains("12:00 PM",StringComparison.Ordinal) &&
+            var decodedTable=WebUtility.HtmlDecode(firstTable);
+            check(decodedTable.Contains(bookings[7].StartTime.ToString("h:mm tt"),StringComparison.Ordinal) &&
+                  decodedTable.Contains(bookings[7].EndTime.ToString("h:mm tt"),StringComparison.Ordinal) &&
                   firstTable.Contains(bookings[7].EventDate.ToString("MMM d, yyyy"),StringComparison.Ordinal) &&
                   firstTable.Contains(bookings[7].ArchivedAt!.Value.ToString("MMM d, yyyy"),StringComparison.Ordinal),
                   "Event times, event date and recorded archive date are distinct authoritative booking values");

@@ -15,6 +15,9 @@ namespace AriesMagicAppointmentSystem.Data
         public DbSet<Service> Services { get; set; }
         public DbSet<Booking> Bookings { get; set; }
         public DbSet<Payment> Payments { get; set; }
+        public DbSet<PaymentPriorityClaim> PaymentPriorityClaims { get; set; }
+        public DbSet<PaymentCompetitionWindow> PaymentCompetitionWindows { get; set; }
+        public DbSet<PaymentCompetitionMember> PaymentCompetitionMembers { get; set; }
         public DbSet<PaymentProofRevision> PaymentProofRevisions { get; set; }
         public DbSet<BookingTimeline> BookingTimelines { get; set; }
         public DbSet<RescheduleRequest> RescheduleRequests { get; set; }
@@ -40,6 +43,7 @@ namespace AriesMagicAppointmentSystem.Data
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            PaymentCompetitionConfiguration.Configure(builder);
             builder.Entity<EventFeedback>().HasIndex(f=>f.BookingId).IsUnique();
             builder.Entity<EventFeedback>().HasIndex(f=>new {f.ClientId,f.SubmittedAtUtc});
             builder.Entity<EventFeedback>().HasIndex(f=>new {f.ModerationStatus,f.Featured});

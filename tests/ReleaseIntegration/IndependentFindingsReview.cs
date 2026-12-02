@@ -10,6 +10,7 @@ using AriesMagicAppointmentSystem.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,28 +19,44 @@ using Microsoft.Extensions.Logging;
 // Actual MVC/Identity/SQL requests. No production URL, configurable SQL target or fixture auth headers.
 static class IndependentFindingsReview
 {
-    public static async Task RunAsync(bool reproduce=false)
+    public static async Task RunAsync(bool reproduce=false, bool retainedSql=false)
     {
         var results=new List<object>();var failures=0;var checks=0;
         void Check(bool value,string name){checks++;results.Add(new {name,passed=value});if(!value)failures++;Console.WriteLine((value?"PASS: ":"MISSING SAFEGUARD: ")+name);if(!value&&!reproduce)throw new Exception("Independent findings check failed: "+name);}
         PolicyChecks(Check);
         var instance=Environment.GetEnvironmentVariable("ARIES_TEST_LOCALDB_INSTANCE")??"MSSQLLocalDB";
         if(!Regex.IsMatch(instance,"^[A-Za-z][A-Za-z0-9_-]{0,63}$"))throw new Exception("Invalid isolated instance name.");
-        var name="AriesFindings_"+Guid.NewGuid().ToString("N");
-        var server=Environment.GetEnvironmentVariable("ARIES_TEST_USE_DEFAULT_SQL")=="true"?".":@"(localdb)\"+instance;
+        var name=(retainedSql ? "AriesMagic_IntegrationTest_" : "AriesFindings_")+Guid.NewGuid().ToString("N");
+        var server=retainedSql ? @".\MSSQLSERVER01" : Environment.GetEnvironmentVariable("ARIES_TEST_USE_DEFAULT_SQL")=="true"?".":@"(localdb)\"+instance;
+        if (retainedSql)
+        {
+            Console.WriteLine($"ISOLATED SQL TARGET: server={server}; new database={name}; it will be retained.");
+            await using var master = new SqlConnection(new SqlConnectionStringBuilder { DataSource=server, InitialCatalog="master",
+                IntegratedSecurity=true, TrustServerCertificate=true, Encrypt=SqlConnectionEncryptOption.Optional, ConnectTimeout=10 }.ConnectionString);
+            await master.OpenAsync();
+            await using var check=master.CreateCommand(); check.CommandText="SELECT DB_ID(@name)"; check.Parameters.AddWithValue("@name",name);
+            if(await check.ExecuteScalarAsync() is not DBNull) throw new InvalidOperationException("Generated database already exists; no change made.");
+            await using var create=master.CreateCommand(); create.CommandText=$"CREATE DATABASE [{name}]"; await create.ExecuteNonQueryAsync();
+        }
         var connection="Server="+server+";Database="+name+";Integrated Security=True;TrustServerCertificate=True";
         var root=Path.GetFullPath(Path.Combine(".tmp-owner-build",name));Directory.CreateDirectory(root);
         var options=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(connection).Options;
         await using var db=new ApplicationDbContext(options);
         await using var smtp=new SmtpFixture();smtp.Start();
         var builder=WebApplication.CreateBuilder();builder.Logging.ClearProviders();await using var map=builder.Build();map.Urls.Add("http://127.0.0.1:0");
-        map.MapGet("/search",(string? q)=>q=="unresolved"?Array.Empty<object>():new object[]{new {lat="14.58125",lon="121.1258",display_name="Synthetic findings venue, Philippines",addresstype="house",place_rank=30}});
+        map.MapGet("/search",(string? q)=>q=="unresolved"?Array.Empty<object>():q=="Synthetic remote venue, Philippines"
+            ? new object[]{new {lat="15.60000",lon="121.1258",display_name="Synthetic remote venue, Philippines",addresstype="house",place_rank=30,address=new{country_code="ph"}}}
+            :new object[]{new {lat="14.58125",lon="121.1258",display_name="Synthetic findings venue, Philippines",addresstype="house",place_rank=30,address=new{country_code="ph"}}});
+        map.MapGet("/reverse",(Microsoft.AspNetCore.Http.HttpRequest request)=>Microsoft.AspNetCore.Http.Results.Json(new {
+            lat=request.Query["lat"].ToString(),lon=request.Query["lon"].ToString(),
+            display_name="Verified synthetic pin",addresstype="house",place_rank=30,address=new{country_code="ph"}}));
         await map.StartAsync();var mapUrl=new Uri(map.Urls.Single());
         await using var factory=new ReleaseFactory(connection,smtp.Port,mapUrl,root);
         var passwords=new Dictionary<string,string>();var identities=new Dictionary<string,string>();
         async Task<HttpClient> Login(ReleaseFactory f,string role){var c=f.CreateClient(new WebApplicationFactoryClientOptions{AllowAutoRedirect=false,HandleCookies=true});var t=await Token(c,"/Account/Login");using var r=await Post(c,"/Account/Login",t,("Email",role+"@example.test"),("Password",passwords[role]));if(r.StatusCode!=HttpStatusCode.Redirect)throw new Exception("Isolated sign-in failed.");return c;}
         try{
             await db.Database.MigrateAsync();
+            if(retainedSql) await LockFailureSqlTests.RunAsync(connection,Check);
             using(var scope=factory.Services.CreateScope()){
                 var roles=scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();var users=scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
                 foreach(var role in new[]{"Client","Staff","Owner","Admin"})if(!await roles.RoleExistsAsync(role))await roles.CreateAsync(new(role));
@@ -50,7 +67,7 @@ static class IndependentFindingsReview
             }
             var package=new Service{Name="Synthetic findings package",Price=19800,DurationInHours=3};
             var legacy=new User{FullName="Synthetic client",Email="client@example.test",Role="Client",PasswordHash="IDENTITY_MANAGED"};db.AddRange(package,legacy);await db.SaveChangesAsync();
-            Booking Booking(int offset,string status,string user="client",int hour=10)=>new(){ClientId=legacy.Id,ApplicationUserId=identities[user],ServiceId=package.Id,PackageName=package.Name,BasePrice=package.Price,FinalPrice=package.Price,RequiredDownpayment=2000,EventDate=DateTime.Today.AddDays(offset),StartTime=DateTime.Today.AddDays(offset).AddHours(hour),EndTime=DateTime.Today.AddDays(offset).AddHours(hour+3),Status=status,PartyVenue="Synthetic findings venue, Philippines",VenueLatitude=14.58125,VenueLongitude=121.1258,ContactPerson="Synthetic client",ContactNumber="09123456789",EventType="Company Events",Motif="Navy",PaxCount=20,IsServiceable=true};
+            Booking Booking(int offset,string status,string user="client",int hour=10)=>new(){ClientId=legacy.Id,ApplicationUserId=identities[user],ServiceId=package.Id,PackageName=package.Name,BasePrice=package.Price,FinalPrice=package.Price,RequiredDownpayment=2000,EventDate=DateTime.Today.AddDays(offset),StartTime=DateTime.Today.AddDays(offset).AddHours(hour),EndTime=DateTime.Today.AddDays(offset).AddHours(hour+3),Status=status,PartyVenue="Synthetic findings venue, Philippines",VenueLatitude=14.58125,VenueLongitude=121.1258,VenueVerificationStatus=VenueLocationPolicy.CustomerConfirmed,TravelFeeStatus=VenueLocationPolicy.Calculated,ContactPerson="Synthetic client",ContactNumber="09123456789",EventType="Company Events",Motif="Navy",PaxCount=20,IsServiceable=true};
             async Task<Booking> AddBooking(int offset,string status,string user="client",int hour=10){var b=Booking(offset,status,user,hour);db.Bookings.Add(b);await db.SaveChangesAsync();return b;}
             using var client=await Login(factory,"client");using var other=await Login(factory,"other");using var staff=await Login(factory,"staff");using var owner=await Login(factory,"owner");
             var token=await Token(client,"/Communications");var otherToken=await Token(other,"/Communications");var staffToken=await Token(staff,"/Communications");var ownerToken=await Token(owner,"/Communications");
@@ -214,9 +231,38 @@ static class IndependentFindingsReview
             using(var r=await Post(secondSession,"/Notifications/Open/"+notice.Id,secondToken))Check(readAt!=null&&(await db.Notifications.AsNoTracking().SingleAsync(n=>n.Id==notice.Id)).ReadAt==readAt,"DASH-03 read state persists across sessions and repeated opens");
 
             var previous=await AddBooking(90,BookingStatus.Confirmed,"other",8);previous.PartyVenue="PRIVATE_OTHER_CLIENT_VENUE_SENTINEL";previous.VenueLatitude=14.5;previous.VenueLongitude=121.1;await db.SaveChangesAsync();
-            using(var r=await Post(client,"/Bookings/CheckVenueServiceability",token,("partyVenue","Synthetic findings venue, Philippines"),("venueSelectionMethod","Search"),("venueLatitude","14.58125"),("venueLongitude","121.1258"),("eventDate",previous.EventDate.ToString("yyyy-MM-dd")),("startTime","16:00"))){var text=await r.Content.ReadAsStringAsync();Check(r.IsSuccessStatusCode&&!text.Contains(previous.PartyVenue)&&!text.Contains("\"originLatitude\":14.5")&&!text.Contains("\"originLongitude\":121.1"),"SEC-02 venue response does not disclose another Client's previous event location");using var data=JsonDocument.Parse(text);Check(data.RootElement.GetProperty("usesPreviousEventLocation").GetBoolean()&&data.RootElement.GetProperty("distanceKm").GetDouble()>0,"VEN-03 previous-event routing and computed distance remain active");}
+            using(var r=await Post(client,"/Bookings/CheckVenueServiceability",token,("partyVenue","Synthetic findings venue, Philippines"),("venueSelectionMethod","Search"),("venueLatitude","14.58125"),("venueLongitude","121.1258"),("eventDate",previous.EventDate.ToString("yyyy-MM-dd")),("startTime","16:00"))){var text=await r.Content.ReadAsStringAsync();Check(r.IsSuccessStatusCode&&!text.Contains(previous.PartyVenue)&&!text.Contains("\"originLatitude\":14.5")&&!text.Contains("\"originLongitude\":121.1"),"SEC-02 venue response does not disclose another Client's previous event location");using var data=JsonDocument.Parse(text);var result=data.RootElement;Check(result.GetProperty("usesPreviousEventLocation").GetBoolean()&&result.GetProperty("distanceKm").GetDouble()==0&&result.GetProperty("travelFee").GetDecimal()==0m&&result.GetProperty("scheduleTravelTimeMinutes").GetInt32()>0&&result.GetProperty("availableTravelTimeMinutes").GetInt32()==300,"VEN-03 base-distance pricing remains separate from preceding-event travel time");}
 
-            (string,string)[] bookingFields=[("EventType","Company Events"),("Motif","Navy"),("PartyTheme","Synthetic"),("EventDate",DateTime.Today.AddDays(100).ToString("yyyy-MM-dd")),("StartTime","10:00"),("PartyVenue","Synthetic venue"),("PaxCount","20"),("ContactPerson","Synthetic fresh Client"),("ContactNumber","09123456789"),("ServiceId",package.Id.ToString()),("AcceptTerms","true"),("AcceptedTermsVersion","2026-11-08-v3"),("CustomerConfirmedLocation","true"),("VenueSelectionMethod","Search"),("VenueLatitude","14.58125"),("VenueLongitude","121.1258")];
+            async Task<JsonDocument> CheckVenue(int days,string address,string lat,string lon,string time="12:00")
+            {
+                using var response=await Post(client,"/Bookings/CheckVenueServiceability",token,("partyVenue",address),
+                    ("venueSelectionMethod","Search"),("venueLatitude",lat),("venueLongitude",lon),
+                    ("eventDate",DateTime.Today.AddDays(days).ToString("yyyy-MM-dd")),("startTime",time));
+                Check(response.IsSuccessStatusCode,"Venue API returns JSON for synthetic request");
+                return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            }
+            using(var result=await CheckVenue(190,"Synthetic findings venue, Philippines","14.58125","121.1258"))
+                Check(result.RootElement.GetProperty("isServiceable").GetBoolean() && !result.RootElement.GetProperty("usesPreviousEventLocation").GetBoolean()
+                    && result.RootElement.GetProperty("distanceKm").GetDouble()==0 && result.RootElement.GetProperty("estimatedTravelTimeMinutes").GetInt32()==0,
+                    "VEN-API first reservation uses business-base pricing and travel estimate");
+            var infeasible=await AddBooking(191,BookingStatus.Confirmed,"other",8);infeasible.VenueLatitude=15.08125;await db.SaveChangesAsync();
+            using(var result=await CheckVenue(191,"Synthetic findings venue, Philippines","14.58125","121.1258"))
+                Check(!result.RootElement.GetProperty("isServiceable").GetBoolean() && result.RootElement.GetProperty("usesPreviousEventLocation").GetBoolean()
+                    && result.RootElement.GetProperty("scheduleTravelTimeMinutes").GetInt32()>result.RootElement.GetProperty("availableTravelTimeMinutes").GetInt32()
+                    && result.RootElement.GetProperty("travelFee").GetDecimal()==0m,
+                    "VEN-API infeasible sequential route retains the base fee and reports travel time");
+            var unknown=await AddBooking(192,BookingStatus.Confirmed,"other",8);unknown.VenueLatitude=null;unknown.VenueLongitude=null;await db.SaveChangesAsync();
+            using(var result=await CheckVenue(192,"Synthetic findings venue, Philippines","14.58125","121.1258"))
+                Check(!result.RootElement.GetProperty("isServiceable").GetBoolean() && result.RootElement.GetProperty("usesPreviousEventLocation").GetBoolean()
+                    && result.RootElement.GetProperty("scheduleTravelTimeMinutes").ValueKind==JsonValueKind.Null
+                    && !string.IsNullOrWhiteSpace(result.RootElement.GetProperty("scheduleTravelReason").GetString()),
+                    "VEN-API missing predecessor coordinates reject the unverified route");
+            using(var result=await CheckVenue(193,"Synthetic remote venue, Philippines","15.60000","121.1258"))
+                Check(result.RootElement.GetProperty("outsideCoverage").GetBoolean() && !result.RootElement.GetProperty("isServiceable").GetBoolean()
+                    && result.RootElement.GetProperty("travelFee").ValueKind==JsonValueKind.Null,
+                    "VEN-API outside-coverage venue is rejected without a fee quote");
+
+            (string,string)[] bookingFields=[("EventType","Company Events"),("Motif","Navy"),("PartyTheme","Synthetic"),("EventDate",DateTime.Today.AddDays(100).ToString("yyyy-MM-dd")),("StartTime","10:00"),("PartyVenue","Synthetic findings venue, Philippines"),("PaxCount","20"),("ContactPerson","Synthetic fresh Client"),("ContactNumber","09123456789"),("ServiceId",package.Id.ToString()),("AcceptTerms","true"),("AcceptedTermsVersion","2026-11-08-v3"),("CustomerConfirmedLocation","true"),("VenueSelectionMethod","Search"),("VenueLatitude","14.58125"),("VenueLongitude","121.1258")];
             await using(var broken=new ReleaseFactory(connection,smtp.Port,mapUrl,root,saveFault:new FailBookingNotificationSave())){
                 using var fresh=await Login(broken,"fresh");var freshToken=await Token(fresh,"/Communications");var count=await db.Bookings.CountAsync();var clients=await db.LegacyUsers.CountAsync();
                 using(var r=await Post(fresh,"/Bookings/SubmitBooking",freshToken,bookingFields))Check((int)r.StatusCode>=400,"DB-02 injected server notification-save failure is observed");
@@ -227,7 +273,7 @@ static class IndependentFindingsReview
                 using var reviewer=await Login(broken,"staff");var t=await Token(reviewer,"/Communications");using var r=await Post(reviewer,"/Bookings/Approve/"+auditBooking.Id,t);
                 Check((await db.Bookings.AsNoTracking().SingleAsync(b=>b.Id==auditBooking.Id)).Status==BookingStatus.Pending&&!await db.BookingTimelines.AnyAsync(x=>x.BookingId==auditBooking.Id&&x.EventType==TimelineEventType.BookingApproved),"AUD-01 failed booking audit rolls back the decision and timeline");
             }
-            var emailBooking=await AddBooking(102,BookingStatus.Confirmed);var req=new RescheduleRequest{BookingId=emailBooking.Id,RequestedDate=emailBooking.EventDate.AddDays(1),RequestedStartTime=emailBooking.StartTime.AddDays(1),RequestedEndTime=emailBooking.EndTime.AddDays(1),Reason="Synthetic SMTP failure",Status=RescheduleRequestStatus.Pending};db.RescheduleRequests.Add(req);await db.SaveChangesAsync();
+            var emailBooking=await AddBooking(102,BookingStatus.Confirmed);db.Payments.Add(new Payment{BookingId=emailBooking.Id,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath});var req=new RescheduleRequest{BookingId=emailBooking.Id,OriginalDate=emailBooking.EventDate,OriginalStartTime=emailBooking.StartTime,OriginalEndTime=emailBooking.EndTime,RequestedDate=emailBooking.EventDate.AddDays(1),RequestedStartTime=emailBooking.StartTime.AddDays(1),RequestedEndTime=emailBooking.EndTime.AddDays(1),Reason="Synthetic SMTP failure",Status=RescheduleRequestStatus.Pending};db.RescheduleRequests.Add(req);await db.SaveChangesAsync();
             var failingEmail=new FindingsEmailFailure();
             await using(var emailFactory=new ReleaseFactory(connection,smtp.Port,mapUrl,root,emailOverride:failingEmail)){
                 using var reviewer=await Login(emailFactory,"staff");var t=await Token(reviewer,"/Communications");using var r=await Post(reviewer,"/RescheduleRequests/Approve/"+req.Id,t);
@@ -278,21 +324,173 @@ static class IndependentFindingsReview
                 Check(await db.Bookings.AsNoTracking().CountAsync(b=>b.EventDate==target&&b.Status==BookingStatus.Confirmed)==3,"DB-03 actual SQL preserves maximum three confirmed bookings under payment race");
                 Check(await db.Payments.AsNoTracking().CountAsync(p=>(p.Id==pa.Id||p.Id==pb.Id)&&p.Status==PaymentStatus.Verified)==1,"PAY-06 only the winning capacity confirmation verifies funds");
                 var buffered=await AddBooking(125,BookingStatus.Confirmed,"other",10);
-                foreach(var time in new[]{"13:59","14:00"}){
+                foreach(var time in new[]{"10:00","13:59","14:00"}){
                     using var r=await client.GetAsync($"/Bookings/CheckScheduleAvailability?date={buffered.EventDate:yyyy-MM-dd}&startTime={time}&serviceId={package.Id}");using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync());
                     Check(json.RootElement.GetProperty("available").GetBoolean()==(time=="14:00"),"VEN-07 actual package duration and exact one-hour buffer: "+time);
+                    var expectedReason = time == "10:00" ? "reserved-overlap" : time == "13:59" ? "turnaround-conflict" : null;
+                    Check(json.RootElement.GetProperty("reasonCode").GetString()==expectedReason,"VEN-07 accurate client-facing schedule reason: "+time);
+                    Check(!json.RootElement.GetProperty("message").GetString()!.Contains(buffered.PartyVenue),"VEN-07 schedule reason protects other venue details");
                 }
+                // Each case uses a distinct date in the generated LocalDB database.
+                async Task ConfirmationCase(int offset, string existingStatus, int existingHour,
+                    int candidateHour, int candidateMinute, string? existingPaymentStatus,
+                    string? cancellationSource, bool shouldConfirm, string label)
+                {
+                    var existing=Booking(offset,existingStatus,"other",existingHour);
+                    existing.CancellationSource=cancellationSource;
+                    var candidate=Booking(offset,BookingStatus.AwaitingVerification,"client",candidateHour);
+                    candidate.StartTime=candidate.StartTime.AddMinutes(candidateMinute);
+                    candidate.EndTime=candidate.EndTime.AddMinutes(candidateMinute);
+                    db.Bookings.AddRange(existing,candidate);await db.SaveChangesAsync();
+                    if(existingPaymentStatus!=null)
+                        db.Payments.Add(new Payment{BookingId=existing.Id,Amount=2000,Status=existingPaymentStatus,
+                            UploadedAt=DateTime.Now.AddMinutes(-10),ProofImagePath=first.ProofImagePath});
+                    var candidatePayment=new Payment{BookingId=candidate.Id,Amount=2000,Status=PaymentStatus.Pending,
+                        UploadedAt=DateTime.Now,ProofImagePath=first.ProofImagePath};
+                    db.Payments.Add(candidatePayment);await db.SaveChangesAsync();
+                    using var result=await Post(owner,"/Payments/Verify/"+candidatePayment.Id,ownerToken);
+                    var persisted=await db.Bookings.AsNoTracking().SingleAsync(b=>b.Id==candidate.Id);
+                    var persistedPayment=await db.Payments.AsNoTracking().SingleAsync(p=>p.Id==candidatePayment.Id);
+                    Check(result.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,label+": controlled response");
+                    Check(shouldConfirm ? persisted.Status==BookingStatus.Confirmed && persistedPayment.Status==PaymentStatus.Verified
+                        : persisted.Status==BookingStatus.AwaitingVerification && persistedPayment.Status==PaymentStatus.Pending,
+                        label+": atomic booking and payment outcome");
+                }
+                await ConfirmationCase(150,BookingStatus.Confirmed,10,13,59,null,null,false,"Confirmed without payment blocks insufficient later gap");
+                await ConfirmationCase(151,BookingStatus.Confirmed,14,10,1,null,null,false,"Confirmed without payment blocks insufficient earlier gap");
+                await ConfirmationCase(152,BookingStatus.Confirmed,14,10,0,null,null,true,"Exactly one hour before a confirmed event is permitted");
+                await ConfirmationCase(153,BookingStatus.AwaitingVerification,10,13,59,PaymentStatus.Pending,null,false,"Earlier payment-locked booking blocks conflict");
+                await ConfirmationCase(154,BookingStatus.Pending,10,10,0,null,null,true,"Unreserved pending request does not hold the slot");
+                await ConfirmationCase(155,BookingStatus.Cancelled,10,10,0,PaymentStatus.Verified,BookingCancellationPolicy.OwnerCancellationSource,true,"Owner-cancelled paid booking does not hold the slot");
+
+                // A -> C is feasible; inserting B makes B -> C infeasible.
+                var routeA=Booking(156,BookingStatus.Confirmed,"other",8);
+                var routeB=Booking(156,BookingStatus.AwaitingVerification,"client",12);
+                var routeC=Booking(156,BookingStatus.Confirmed,"other",16);
+                routeB.VenueLatitude=14.40125;routeC.VenueLatitude=14.85125;
+                db.Bookings.AddRange(routeA,routeB,routeC);await db.SaveChangesAsync();
+                var routePayment=new Payment{BookingId=routeB.Id,Amount=2000,Status=PaymentStatus.Pending,ProofImagePath=first.ProofImagePath};
+                db.Payments.Add(routePayment);await db.SaveChangesAsync();
+                using(var routeResult=await Post(owner,"/Payments/Verify/"+routePayment.Id,ownerToken))
+                    Check(routeResult.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Sequential insertion returns a controlled response");
+                Check(await db.Bookings.AsNoTracking().AnyAsync(b=>b.Id==routeB.Id&&b.Status==BookingStatus.AwaitingVerification)
+                    && await db.Payments.AsNoTracking().AnyAsync(p=>p.Id==routePayment.Id&&p.Status==PaymentStatus.Pending),
+                    "Inserting a booking cannot make the next reserved venue unreachable; payment remains pending");
+
+                // Independent HTTP requests and database contexts contend over the same date.
+                var cancelExisting=Booking(160,BookingStatus.Confirmed,"other",9);
+                var cancelCandidate=Booking(160,BookingStatus.AwaitingVerification,"client",9);
+                var cancelProof=new Payment{Booking=cancelCandidate,Amount=2000,Status=PaymentStatus.Pending,ProofImagePath=first.ProofImagePath};
+                db.Bookings.Add(cancelExisting);db.Payments.Add(cancelProof);await db.SaveChangesAsync();
+                var cancelRace=await Task.WhenAll(
+                    Post(owner,"/Bookings/CancelAsOwner/"+cancelExisting.Id,ownerToken,("reason","Synthetic owner cancellation")),
+                    Post(ownerSecond,"/Payments/Verify/"+cancelProof.Id,ownerSecondToken));
+                foreach(var response in cancelRace){Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Cancellation versus confirmation returns a controlled response");response.Dispose();}
+                var cancelStates=await db.Bookings.AsNoTracking().Where(b=>b.Id==cancelExisting.Id||b.Id==cancelCandidate.Id).ToListAsync();
+                Check(cancelStates.Count(b=>b.Status==BookingStatus.Confirmed)<=1,
+                    "Cancellation versus confirmation cannot leave two overlapping confirmed events");
+
+                var moving=Booking(162,BookingStatus.Confirmed,"other",9);
+                var moveCandidate=Booking(163,BookingStatus.AwaitingVerification,"client",9);
+                var moveProof=new Payment{Booking=moveCandidate,Amount=2000,Status=PaymentStatus.Pending,ProofImagePath=first.ProofImagePath};
+                var moveRequest=new RescheduleRequest{Booking=moving,OriginalDate=moving.EventDate,OriginalStartTime=moving.StartTime,
+                    OriginalEndTime=moving.EndTime,RequestedDate=moveCandidate.EventDate,RequestedStartTime=moveCandidate.StartTime,
+                    RequestedEndTime=moveCandidate.EndTime,Reason="Synthetic concurrent reschedule",Status=RescheduleRequestStatus.Pending};
+                db.RescheduleRequests.Add(moveRequest);db.Payments.AddRange(moveProof,new Payment{Booking=moving,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath});await db.SaveChangesAsync();
+                var lockedPreview=await ReschedulePolicy.CheckAvailabilityAsync(db,moving,moveCandidate.StartTime,moveCandidate.EndTime,null);
+                Check(!lockedPreview.IsAvailable && lockedPreview.State=="Schedule Conflict","Reschedule preview detects an overlapping payment-locked reservation before travel evaluation");
+                var moveRace=await Task.WhenAll(Post(staff,"/RescheduleRequests/Approve/"+moveRequest.Id,staffToken),
+                    Post(owner,"/Payments/Verify/"+moveProof.Id,ownerToken));
+                foreach(var response in moveRace){Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Reschedule versus confirmation returns a controlled response");response.Dispose();}
+                var moveStates=await db.Bookings.AsNoTracking().Where(b=>b.Id==moving.Id||b.Id==moveCandidate.Id).ToListAsync();
+                Check(!(moveStates.All(b=>b.Status==BookingStatus.Confirmed)
+                    && moveStates[0].StartTime < moveStates[1].EndTime && moveStates[1].StartTime < moveStates[0].EndTime),
+                    "Reschedule versus confirmation cannot leave two overlapping confirmed events");
+                var swapA=Booking(166,BookingStatus.Confirmed,"client",9);var swapB=Booking(167,BookingStatus.Confirmed,"other",9);
+                var swapRequestA=new RescheduleRequest{Booking=swapA,OriginalDate=swapA.EventDate,OriginalStartTime=swapA.StartTime,
+                    OriginalEndTime=swapA.EndTime,RequestedDate=swapB.EventDate,RequestedStartTime=swapB.StartTime,RequestedEndTime=swapB.EndTime,
+                    Reason="Synthetic opposite-direction move",Status=RescheduleRequestStatus.Pending};
+                var swapRequestB=new RescheduleRequest{Booking=swapB,OriginalDate=swapB.EventDate,OriginalStartTime=swapB.StartTime,
+                    OriginalEndTime=swapB.EndTime,RequestedDate=swapA.EventDate,RequestedStartTime=swapA.StartTime,RequestedEndTime=swapA.EndTime,
+                    Reason="Synthetic opposite-direction move",Status=RescheduleRequestStatus.Pending};
+                db.RescheduleRequests.AddRange(swapRequestA,swapRequestB);db.Payments.AddRange(new Payment{Booking=swapA,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath},new Payment{Booking=swapB,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath});await db.SaveChangesAsync();
+                var swapRace=await Task.WhenAll(Post(staff,"/RescheduleRequests/Approve/"+swapRequestA.Id,staffToken),
+                    Post(staffSecond,"/RescheduleRequests/Approve/"+swapRequestB.Id,staffSecondToken));
+                foreach(var response in swapRace){Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Opposite-direction reschedules return a controlled response");response.Dispose();}
+                var swapStates=await db.Bookings.AsNoTracking().Where(b=>b.Id==swapA.Id||b.Id==swapB.Id).ToListAsync();
+                Check(swapStates.Count==2 && !(swapStates[0].StartTime<swapStates[1].EndTime && swapStates[1].StartTime<swapStates[0].EndTime),
+                    "Opposite-direction reschedules do not persist overlapping events");
+
+                var uploadA=Booking(170,BookingStatus.AwaitingDownpayment,"client",9);
+                var uploadB=Booking(170,BookingStatus.AwaitingDownpayment,"other",9);
+                db.Bookings.AddRange(uploadA,uploadB);await db.SaveChangesAsync();
+                await using(var uploadRaceFactory=new ReleaseFactory(connection,smtp.Port,mapUrl,root))
+                {
+                    using var uploadClient=await Login(uploadRaceFactory,"client");using var uploadOther=await Login(uploadRaceFactory,"other");
+                    var uploadToken=await Token(uploadClient,"/Communications");var uploadOtherToken=await Token(uploadOther,"/Communications");
+                    var competingUploads=await Task.WhenAll(Upload(uploadClient,uploadA,uploadToken),Upload(uploadOther,uploadB,uploadOtherToken));
+                    foreach(var response in competingUploads){Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict or HttpStatusCode.OK,"Competing proof uploads return a controlled response");response.Dispose();}
+                }
+                Check(await db.Payments.AsNoTracking().CountAsync(p=>(p.BookingId==uploadA.Id||p.BookingId==uploadB.Id)
+                    && (p.Status==PaymentStatus.Pending||p.Status==PaymentStatus.Verified))==1,
+                    "Concurrent overlapping proof uploads reserve at most one schedule");
+
+                var blockCandidate=Booking(171,BookingStatus.AwaitingVerification,"client",9);
+                var blockProof=new Payment{Booking=blockCandidate,Amount=2000,Status=PaymentStatus.Pending,ProofImagePath=first.ProofImagePath};
+                db.Payments.Add(blockProof);await db.SaveChangesAsync();
+                var blockRace=await Task.WhenAll(Post(owner,"/Calendar/BlockDateAjax",ownerToken,
+                        ("BlockDate",blockCandidate.EventDate.ToString("yyyy-MM-dd")),("BlockReason","Synthetic calendar race")),
+                    Post(ownerSecond,"/Payments/Verify/"+blockProof.Id,ownerSecondToken));
+                foreach(var response in blockRace){Check(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Calendar block versus confirmation returns a controlled response");response.Dispose();}
+                var blocked=await db.BlockedDates.AsNoTracking().AnyAsync(d=>d.Date.Date==blockCandidate.EventDate.Date);
+                var blockConfirmed=await db.Bookings.AsNoTracking().AnyAsync(b=>b.Id==blockCandidate.Id&&b.Status==BookingStatus.Confirmed);
+                Check(!(blocked&&blockConfirmed),"Calendar block and confirmation do not both commit an invalid schedule");
+
+                var limitExisting=Booking(172,BookingStatus.Confirmed,"other",8);
+                var limitCandidate=Booking(172,BookingStatus.AwaitingVerification,"client",13);
+                var limitProof=new Payment{Booking=limitCandidate,Amount=2000,Status=PaymentStatus.Pending,ProofImagePath=first.ProofImagePath};
+                db.Bookings.Add(limitExisting);db.Payments.Add(limitProof);await db.SaveChangesAsync();
+                var limitRace=await Task.WhenAll(Post(owner,"/Calendar/SaveDateLimit",ownerToken,
+                        ("limitDate",limitCandidate.EventDate.ToString("yyyy-MM-dd")),("recordId","0"),("expectedStoredLimit","0"),("newLimit","1")),
+                    Post(ownerSecond,"/Payments/Verify/"+limitProof.Id,ownerSecondToken));
+                foreach(var response in limitRace){Check(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Date limit versus confirmation returns a controlled response");response.Dispose();}
+                var confirmedAtLimit=await db.Bookings.AsNoTracking().CountAsync(b=>b.EventDate.Date==limitCandidate.EventDate.Date&&b.Status==BookingStatus.Confirmed);
+                Check(confirmedAtLimit<=await DateBookingCapacity.EffectiveLimitAsync(db,limitCandidate.EventDate),
+                    "Date limit and confirmation do not commit a capacity violation");
+
+                var refundBooking=Booking(174,BookingStatus.Cancelled,"other",9);
+                refundBooking.CancellationSource=BookingSchedulePolicy.EarlierPaymentSecuredSlotSource;
+                refundBooking.RefundEligible=true;refundBooking.RefundEligibilityReason="PaymentReceivedSlotUnavailable";
+                var refundPayment=new Payment{Booking=refundBooking,Amount=2000,Status=PaymentStatus.Verified,ProofImagePath=first.ProofImagePath};
+                var refundCandidate=Booking(174,BookingStatus.AwaitingVerification,"client",9);
+                var refundCandidatePayment=new Payment{Booking=refundCandidate,Amount=2000,Status=PaymentStatus.Pending,ProofImagePath=first.ProofImagePath};
+                db.Payments.AddRange(refundPayment,refundCandidatePayment);await db.SaveChangesAsync();
+                refundBooking.RefundEligibilityPaymentId=refundPayment.Id;
+                var refundCase=new RefundRequest{BookingId=refundBooking.Id,OriginalPaymentId=refundPayment.Id,Amount=2000,Status=RefundStatus.UnderReview};
+                db.RefundRequests.Add(refundCase);await db.SaveChangesAsync();
+                var refundRace=await Task.WhenAll(Post(owner,"/Payments/ApproveRefund/"+refundCase.Id,ownerToken),
+                    Post(ownerSecond,"/Payments/Verify/"+refundCandidatePayment.Id,ownerSecondToken));
+                foreach(var response in refundRace){Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Conflict,"Refund review versus confirmation returns a controlled response");response.Dispose();}
+                Check(await db.RefundRequests.AsNoTracking().AnyAsync(r=>r.Id==refundCase.Id&&r.Status==RefundStatus.Approved)
+                    && await db.Bookings.AsNoTracking().AnyAsync(b=>b.Id==refundCandidate.Id&&b.Status==BookingStatus.Confirmed)
+                    && !await BookingSchedulePolicy.ScheduleOccupancy(db.Bookings.AsNoTracking(),db.Payments.AsNoTracking()).AnyAsync(b=>b.Id==refundBooking.Id),
+                    "Late-payment refund review does not reserve or prevent confirmation of the secured slot");
+                if(retainedSql)
+                    await OccupancyRaceSqlTests.RunAsync(db,factory,client,owner,ownerSecond,token,ownerToken,ownerSecondToken,
+                        package,legacy,identities["client"],identities["other"],first.ProofImagePath!,Post,Check);
                 using(var r=await Post(client,"/Bookings/CheckVenueServiceability",token,
                     ("partyVenue","unresolved"),("venueSelectionMethod","Search"),
                     ("eventDate",DateTime.Today.AddDays(100).ToString("yyyy-MM-dd")),("startTime","10:00")))
                 {
                     using var response=JsonDocument.Parse(await r.Content.ReadAsStringAsync());
                     Check(r.StatusCode==HttpStatusCode.OK &&
-                        response.RootElement.GetProperty("travelFeePending").GetBoolean() &&
-                        response.RootElement.GetProperty("locationVerificationStatus").GetString()==VenueLocationPolicy.NeedsStaffReview &&
+                        response.RootElement.GetProperty("status").GetString()=="LOCATION_UNVERIFIED" &&
+                        !response.RootElement.GetProperty("isServiceable").GetBoolean() &&
+                        response.RootElement.GetProperty("travelFee").ValueKind==JsonValueKind.Null &&
+                        response.RootElement.GetProperty("locationVerificationStatus").GetString()==VenueLocationPolicy.RequiresClarification &&
                         response.RootElement.GetProperty("latitude").ValueKind==JsonValueKind.Null &&
                         response.RootElement.GetProperty("longitude").ValueKind==JsonValueKind.Null,
-                        "VEN-02 unresolved search stays unverified, stores no fictitious coordinates and requires Staff travel review");
+                        "VEN-02 unresolved search cannot proceed and exposes no fictitious coordinates or fee");
                 }
 
                 var supportBefore=await db.Conversations.CountAsync();using(var r=await Post(client,"/Communications/StartSupport",token))Check(r.StatusCode==HttpStatusCode.Redirect,"MSG-01 authenticated Client starts support normally");
@@ -309,9 +507,10 @@ static class IndependentFindingsReview
 
             var evidenceDirectory=Path.Combine(".tmp-owner-build","findings-review");
             Directory.CreateDirectory(evidenceDirectory);
-            await File.WriteAllTextAsync(Path.Combine(evidenceDirectory,reproduce?"additional-reproduction.json":"targeted-results.json"),JsonSerializer.Serialize(new {checks,failures,mode=reproduce?"Before-fix reproduction":"Regression",results,ProductionContacted=false},new JsonSerializerOptions{WriteIndented=true}));
+            var evidenceFile=retainedSql ? $"targeted-results-{name}.json" : reproduce ? "additional-reproduction.json" : "targeted-results.json";
+            await File.WriteAllTextAsync(Path.Combine(evidenceDirectory,evidenceFile),JsonSerializer.Serialize(new {checks,failures,mode=reproduce?"Before-fix reproduction":"Regression",results,ProductionContacted=false},new JsonSerializerOptions{WriteIndented=true}));
             Console.WriteLine(reproduce?$"REPRODUCTION: {failures} missing safeguards observed across {checks} checks. No production contact.":$"SUCCESS: {checks} independent findings checks passed. Isolated SQL only.");
-        }finally{await map.StopAsync();if(!Regex.IsMatch(name,"^AriesFindings_[0-9a-f]{32}$"))throw new Exception("Unsafe test teardown.");await db.Database.EnsureDeletedAsync();}
+        }finally{await map.StopAsync();if(retainedSql){Console.WriteLine($"RETAINED TEST DATABASE: {name} on {server}.");}else{if(!Regex.IsMatch(name,"^AriesFindings_[0-9a-f]{32}$"))throw new Exception("Unsafe test teardown.");await db.Database.EnsureDeletedAsync();}}
     }
     static string ExtractToken(string html)=>WebUtility.HtmlDecode(Regex.Match(html,"name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value);
     static async Task<string> Token(HttpClient c,string path){using var r=await c.GetAsync(path);var t=ExtractToken(await r.Content.ReadAsStringAsync());if(!r.IsSuccessStatusCode||t.Length==0)throw new Exception("Isolated token page failed.");return t;}
@@ -324,11 +523,11 @@ static class IndependentFindingsReview
         check(service.Calculate(options.BaseLatitude,options.BaseLongitude).DistanceKm==0,"VEN-03 configured origin has zero distance to itself");
         check(Math.Abs(service.Calculate(0,0,1,0).DistanceKm-111.20)<.02,"VEN-03 one equatorial degree is about 111.20 kilometres");
         var ph=service.Calculate(14.5995,120.9842,14.676,121.0437);check(ph.DistanceKm>9&&ph.DistanceKm<12,"VEN-03 known Manila/Quezon coordinate pair has plausible straight-line distance, not road-distance proof");
-        foreach(var d in new[]{24.999,25d,25.001,49.999,50d,50.001,79.999,80d,80.001}){
+        foreach(var (d,fee,serviceable,review) in new[]{(24.999,0m,true,false),(25d,0m,true,false),(25.001,500m,true,false),(50d,500m,true,false),(50.001,700m,true,false),(70d,700m,true,false),(70.001,1000m,true,false),(99d,1000m,true,false),(99.001,0m,false,false),(100d,0m,false,false)}){
             var lat=d/6371.0088*180/Math.PI;var r=service.Calculate(0,0,lat,0);
-            check(r.IsServiceable==(d<=80),"VEN-04 inside/on/outside service boundary: "+d.ToString(CultureInfo.InvariantCulture));
-            check(r.RequiresManualReview==(d>50&&d<=80),"VEN-06 existing review-zone boundary: "+d.ToString(CultureInfo.InvariantCulture));
-            check(r.TravelFee==(d>80?0:Math.Round(Math.Max(0,(decimal)d-25)*15,2,MidpointRounding.AwayFromZero)),"VEN-05 source fee threshold and decimal rounding: "+d.ToString(CultureInfo.InvariantCulture));
+            check(r.IsServiceable==serviceable,"VEN-04 fixed service boundary: "+d.ToString(CultureInfo.InvariantCulture));
+            check(r.RequiresManualReview==review,"VEN-06 automatic venue quote: "+d.ToString(CultureInfo.InvariantCulture));
+            check(r.TravelFee==fee,"VEN-05 fixed ceiling fee: "+d.ToString(CultureInfo.InvariantCulture));
         }
         foreach(var item in new[]{(19500m,(decimal?)19637,90m,"Possible overpayment"),(19500m,(decimal?)19000,90m,"Possible underpayment"),(19500m,(decimal?)19500,90m,"Match"),(19500m,(decimal?)null,90m,"Not Detected"),(19500m,(decimal?)19637,20m,"Uncertain OCR")})check(OcrComparison.AmountLabel(item.Item1,item.Item2,item.Item3)==item.Item4,"PAY-05 advisory classification: "+item.Item4);
         var finance=new PaymentFinancialService(null!);var booking=new Booking{Id=1,FinalPrice=19800};var p=new[]{new Payment{Id=1,Amount=2000.01m,Status=PaymentStatus.Verified},new Payment{Id=2,Amount=999.99m,Status=PaymentStatus.Verified},new Payment{Id=3,Amount=1234.56m,Status=PaymentStatus.Pending},new Payment{Id=4,Amount=500,Status=PaymentStatus.Rejected},new Payment{Id=5,Amount=100,Status=PaymentStatus.AdditionalEvidenceRequired}};

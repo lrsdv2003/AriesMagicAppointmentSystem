@@ -26,6 +26,11 @@ public sealed class NominatimGeocodingService : IGeocodingService
         _httpClient.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-PH,en;q=0.8");
     }
 
+    public bool SupportsAutocomplete => false;
+    public string ProviderName => "Nominatim";
+    public string AttributionText => "Search data © OpenStreetMap contributors, Nominatim";
+    public string AttributionUrl => "https://www.openstreetmap.org/copyright";
+
     public async Task<IReadOnlyList<GeocodingResult>> SearchAsync(string query, CancellationToken cancellationToken = default)
     {
         var normalized = string.Join(" ", (query ?? "").Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
@@ -66,14 +71,10 @@ public sealed class NominatimGeocodingService : IGeocodingService
                 if (name.Length > 350) name = name[..350];
                 var type = item.TryGetProperty("addresstype", out var kind)
                     ? kind.GetString() ?? "" : "";
-                var coarse = type is "country" or "state" or "province" or "region" or "county"
-                    or "city" or "town" or "municipality" or "village" or "suburb"
-                    or "neighbourhood" or "district" or "postcode" or "administrative";
-                var rank = item.TryGetProperty("place_rank", out var placeRank)
-                           && placeRank.TryGetInt32(out var n) ? n : 0;
-                var precise = !coarse && (rank >= 25 || type is "house" or "building" or "amenity"
-                                          or "attraction" or "leisure" or "tourism");
-                list.Add(new GeocodingResult(name,lat,lon,precise));
+                var precise = IsPreciseVenueType(type);
+                var country = item.TryGetProperty("address", out var address)
+                    && address.TryGetProperty("country_code", out var countryCode) ? countryCode.GetString() : null;
+                list.Add(new GeocodingResult(name,lat,lon,precise,country));
             }
             IReadOnlyList<GeocodingResult> results = list;
             if (Cache.Count > 250) Cache.Clear();
@@ -82,4 +83,44 @@ public sealed class NominatimGeocodingService : IGeocodingService
         }
         finally { RequestGate.Release(); }
     }
+
+    public async Task<GeocodingResult?> ReverseAsync(double latitude, double longitude, CancellationToken cancellationToken = default)
+    {
+        if (!VenueLocationPolicy.InPhilippines(latitude, longitude)) return null;
+        var url = $"reverse?format=jsonv2&addressdetails=1&zoom=18&lat={latitude.ToString(CultureInfo.InvariantCulture)}&lon={longitude.ToString(CultureInfo.InvariantCulture)}";
+        await RequestGate.WaitAsync(cancellationToken);
+        try
+        {
+            var remaining = TimeSpan.FromMilliseconds(1100) - (DateTimeOffset.UtcNow - _lastRequestUtc);
+            if (remaining > TimeSpan.Zero) await Task.Delay(remaining, cancellationToken);
+            _lastRequestUtc = DateTimeOffset.UtcNow;
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            if (!document.RootElement.TryGetProperty("lat", out var latValue) || latValue.ValueKind != JsonValueKind.String
+                || !document.RootElement.TryGetProperty("lon", out var lonValue) || lonValue.ValueKind != JsonValueKind.String
+                || !double.TryParse(latValue.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var resultLatitude)
+                || !double.TryParse(lonValue.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var resultLongitude)
+                || !VenueLocationPolicy.HasCoordinatePair(resultLatitude, resultLongitude)
+                || !VenueLocationPolicy.InPhilippines(resultLatitude, resultLongitude))
+                return null;
+            var name = document.RootElement.TryGetProperty("display_name", out var title) && title.ValueKind == JsonValueKind.String
+                ? title.GetString() : null;
+            var country = document.RootElement.TryGetProperty("address", out var address)
+                && address.TryGetProperty("country_code", out var countryCode) ? countryCode.GetString() : null;
+            var type = document.RootElement.TryGetProperty("addresstype", out var kind)
+                && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
+            return !string.IsNullOrWhiteSpace(name) && string.Equals(country, "ph", StringComparison.OrdinalIgnoreCase)
+                ? new GeocodingResult(name, resultLatitude, resultLongitude, IsPreciseVenueType(type), country) : null;
+        }
+        finally { RequestGate.Release(); }
+    }
+
+    // Search and reverse results need the same conservative venue-level evidence.
+    // In particular, a high place rank alone does not make an unknown or street result precise.
+    private static bool IsPreciseVenueType(string? type)
+        => type?.ToLowerInvariant() is "house" or "building" or "amenity" or "attraction"
+            or "leisure" or "tourism" or "shop" or "office" or "historic" or "craft"
+            or "healthcare" or "man_made";
 }

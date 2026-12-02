@@ -4,7 +4,22 @@
         const form = event.target;
         if (!(form instanceof HTMLFormElement) || !form.closest(".admin-console")) return;
         if (form.dataset.busy === "true") { event.preventDefault(); return; }
-        if (form.dataset.adminConfirm && !window.confirm(form.dataset.adminConfirm)) { event.preventDefault(); return; }
+        if (form.dataset.adminConfirm && form.dataset.adminConfirmed !== "true") {
+            event.preventDefault();
+            if (form.dataset.confirmPending === "true") return;
+            form.dataset.confirmPending = "true";
+            const submitter = event.submitter;
+            const message = form.dataset.adminConfirm;
+            const accepted = window.AriesConfirm
+                ? await window.AriesConfirm.ask(message, { title: "Confirm calendar change", acceptLabel: "Confirm", destructive: /remove|unblock/i.test(message) })
+                : window.confirm(message);
+            delete form.dataset.confirmPending;
+            if (!accepted || !form.isConnected) return;
+            form.dataset.adminConfirmed = "true";
+            if (submitter && submitter.form === form) form.requestSubmit(submitter); else form.requestSubmit();
+            return;
+        }
+        delete form.dataset.adminConfirmed;
         if (!form.hasAttribute("data-admin-ajax")) {
             if (form.method.toLowerCase() === "post") {
                 form.dataset.busy = "true";

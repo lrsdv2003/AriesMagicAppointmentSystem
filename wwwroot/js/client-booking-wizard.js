@@ -57,7 +57,8 @@
   const selectedPackage = () => packages.find(p => p.Id === Number(form.querySelector('[name="ServiceId"]:checked')?.value));
   const removed = () => [...form.querySelectorAll('input[name="RemovedInclusionIds"]:not(:disabled)')].map(i=>Number(i.value));
   function error(message) { $('wizardError').textContent = message; $('wizardError').hidden = !message; }
-  let furthestStep = 0;
+  let furthestStep = 0, dirty = false, submitting = false, summaryKey = '', acceptedAvailabilityKey = '';
+  let locationInitialized = false;
   const estimate = $('bookingEstimate'), quote = $('summaryContent');
   function show(index, focus = true, historyMode = 'push') {
     step = index; furthestStep = Math.max(furthestStep,index);
@@ -75,71 +76,160 @@
       if(title)title.textContent=index===0?'Your event':'Your estimate';
       if(index===0)updateEventPreview();
     }
-    if(historyMode!=='none' && window.history)window.history[historyMode==='replace'?'replaceState':'pushState']({...window.history.state,ariesConciergeStep:index},'');
+    if(historyMode!=='none' && window.history)window.history[historyMode==='replace'?'replaceState':'pushState']({...window.history.state,ariesConciergeStep:index,ariesPreviousStep:historyMode==='replace'?window.history.state?.ariesPreviousStep:window.history.state?.ariesConciergeStep},'');
     error('');if(focus)panels[index].querySelector('h2').focus();
     if(index===3)review();
   }
-  const backDialog = $('bookingBackConfirm');
-  let allowBrowserBack = false;
-  function openBackConfirmation(){
-    if(backDialog?.showModal)backDialog.showModal();
-    else {
-      if(window.confirm('Are you sure you want to go back to the previous step? Your current booking progress may be affected.')){
-        allowBrowserBack = true;window.history.back();
-      }
+  // In-wizard navigation is not abandonment. Keep the same live form and inputs.
+  window.addEventListener('popstate',event=>{
+    const index=event.state?.ariesConciergeStep;
+    if(!Number.isInteger(index)||index<0||index>furthestStep)return;
+    closeAvailabilityNotice();
+    if(index>0&&(verifiedKey!==key()||acceptedAvailabilityKey!==key())){show(0,true,'replace');error('Check your venue and date again before continuing.');return;}
+    show(index,true,'none');
+  });
+  form.addEventListener('input',()=>{dirty=true;});
+  form.addEventListener('change',()=>{dirty=true;});
+  // A genuine page exit uses the browser's native unsaved-changes protection.
+  window.addEventListener('beforeunload',event=>{
+    if(dirty&&!submitting){event.preventDefault();event.returnValue='';}
+  });
+  window.addEventListener('pageshow',()=>{submitting=false;});
+  function participates(input) { return !input.disabled && !input.closest('[data-location-panel][hidden]'); }
+  function valid(panel) { for (const input of panel.querySelectorAll('input,select')) { if(participates(input) && !input.checkValidity()) { input.setAttribute('aria-invalid','true'); input.reportValidity(); return false; } } return true; }
+  async function json(url, options) { const response = await fetch(url, options); if(!response.headers.get('content-type')?.includes('application/json')) throw new Error('This check is unavailable. Please try again or sign in again.'); const result=await response.json(); if(!response.ok) { const error=new Error(result?.message || 'This check is unavailable. Please try again.');error.status=response.status;throw error; } return result; }
+  let availabilityRequest = 0, automaticCheckTimer;
+  function scheduleAutomaticCheck(){
+    clearTimeout(automaticCheckTimer);
+    automaticCheckTimer=setTimeout(()=>{
+      if(step===0 && $('EventDate').value && $('StartTime').value && window.AriesLocation.canCheck(true))checkLocation(true);
+    },500);
+  }
+  function invalidate() { if(locationInitialized)dirty=true; summaryKey=''; acceptedAvailabilityKey=''; availabilityRequest++; verifiedKey = ''; venueResult = null; availableIds = []; setLocationStatus('neutral','Confirm your venue to calculate the travel fee.'); $('bookingAvailabilityDetails')?.replaceChildren(); if($('bookingAvailabilityNotice')?.open)$('bookingAvailabilityNotice').close(); summary(); updateEventPreview(); scheduleAutomaticCheck(); }
+  function setLocationStatus(state,message){ const status=$('locationResult'); status.dataset.state=state; status.textContent=message; }
+  window.AriesLocation.init(invalidate,error);locationInitialized=true;
+  const availabilityDialog = $('bookingAvailabilityNotice');
+  const availabilityDetails = $('bookingAvailabilityDetails');
+  const availabilityIcons = {
+    'Event date & time': 'bi-calendar-event', 'Venue': 'bi-geo-alt', 'Venue status': 'bi-shield-check', 'Location': 'bi-geo',
+    'Straight-line distance (approx.)': 'bi-signpost-split', 'Maximum serviceable distance': 'bi-signpost-split',
+    'Travel fee from business location': 'bi-wallet2', 'Schedule travel starting point': 'bi-pin-map',
+    'Estimated schedule travel time': 'bi-clock', 'Available travel time': 'bi-hourglass-split',
+    'Travel feasibility': 'bi-info-circle', 'Venue explanation': 'bi-card-text',
+    'Schedule travel explanation': 'bi-card-text', 'Schedule result': 'bi-calendar-check'
+  };
+  function setAvailabilityAppearance(state){
+    const summary=$('bookingAvailabilitySummary'),icon=$('bookingAvailabilityIcon');
+    if(summary)summary.dataset.state=state;
+    if(icon)icon.className='bi '+({checking:'bi-hourglass-split',success:'bi-check-circle',warning:'bi-exclamation-triangle',error:'bi-x-circle'}[state]||'bi-info-circle');
+  }
+  // Native dialog focus can reach browser chrome at either end of the tab order.
+  // Wrap only at the boundaries; preserve native navigation and scrollable content.
+  availabilityDialog?.addEventListener('keydown',event=>{
+    if(event.key!=='Tab'||!availabilityDialog.open)return;
+    const controls=[...availabilityDialog.querySelectorAll('button:not([hidden]):not(:disabled)')];
+    if(!controls.length){event.preventDefault();return;}
+    const first=controls[0],last=controls[controls.length-1],current=document.activeElement;
+    if(event.shiftKey&&(current===first||!availabilityDialog.contains(current))){event.preventDefault();last.focus();}
+    else if(!event.shiftKey&&(current===last||!availabilityDialog.contains(current))){event.preventDefault();first.focus();}
+  });
+  function openAvailabilityNotice(){
+    if(availabilityDialog?.showModal&&!availabilityDialog.open){availabilityDialog.showModal();$('closeAvailabilityX')?.focus();}
+  }
+  const numberAvailable=value=>value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+  const locationUnverified=venue=>venue.status==='LOCATION_UNVERIFIED'||venue.status==='PENDING_LOCATION_REVIEW'||venue.status==='PROVIDER_UNAVAILABLE'||venue.travelFeePending===true;
+  const outsideCoverage=venue=>venue.outsideCoverage===true;
+  const locationLabel=venue=>venue.locationVerificationStatus==='ClientMapPin'||venue.venueSelectionMethod==='MapPin'
+    ? 'Client-confirmed map location' : 'Verified address';
+  function availabilityActions(kind){
+    const close=$('closeAvailabilityNotice'),retry=$('retryAvailabilityNotice'),edit=$('editAvailabilityDetails');
+    if(availabilityDialog)availabilityDialog.dataset.mode=kind==='continue'?'summary':'blocking';
+    if($('bookingAvailabilityTitle'))$('bookingAvailabilityTitle').textContent=kind==='continue'?'Your event awaits.':kind==='outside'?'Outside our service area':kind==='location'?'Confirm your event location':kind==='schedule'?'Choose another schedule':'Booking Availability Notice';
+    if($('bookingAvailabilityDisclaimer'))$('bookingAvailabilityDisclaimer').textContent=kind==='continue'?'Your slot is not yet reserved. Final availability is rechecked after package selection.':'Choose an eligible venue and schedule before continuing.';
+    if(edit)edit.hidden=kind!=='continue';
+    if(close)close.textContent=kind==='continue'?'Continue to package selection →':kind==='location'?'Correct location':kind==='outside'?'Change venue':kind==='schedule'?'Edit date or time':'Understood';
+    if(close){close.dataset.action=kind;close.dataset.correctLocation=String(kind==='location'||kind==='outside');close.dataset.locationIssue=String(kind==='location');}
+    if(retry)retry.hidden=kind!=='location';
+  }
+  function renderAvailability(venue, schedule, summaryMessage, eligible=false){
+    if(!availabilityDetails)return;
+    availabilityDetails.replaceChildren();
+    const rows = [];
+    const add = (label,value) => { if(value !== null && value !== undefined && value !== '') rows.push([label,String(value)]); };
+    const numeric = numberAvailable;
+    const minutes = value => numeric(value) ? `${Number(value)} minutes` : null;
+    const unverified=locationUnverified(venue),outside=outsideCoverage(venue);
+    {
+      const date=new Date($('EventDate').value+'T12:00:00'),time=new Date('2000-01-01T'+$('StartTime').value);
+      add('Event date & time',date.toLocaleDateString('en-PH',{month:'long',day:'numeric',year:'numeric'})+' · '+time.toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'}));
+    }
+    add('Venue',venue.displayName || $('PartyVenue').value);
+    if(!eligible)add('Venue status',unverified ? 'Location cannot be verified' : outside ? 'Not serviceable' : 'Serviceable');
+    if(!unverified)add('Location',locationLabel(venue));
+    add('Straight-line distance (approx.)',numeric(venue.distanceKm) ? `${Number(venue.distanceKm).toFixed(2)} km` : null);
+    if(outside && numeric(venue.maximumServiceDistanceKm))add('Maximum serviceable distance',`${Number(venue.maximumServiceDistanceKm).toFixed(2)} km`);
+    if(!eligible&&!unverified && !outside)add('Travel fee from business location',numeric(venue.travelFee) ? money(Number(venue.travelFee)) : 'Not available');
+    const previous = venue.usesPreviousEventLocation === true;
+    if(!unverified && !outside && previous && (eligible||venue.status==='SCHEDULE_UNAVAILABLE'||venue.travelTimeInsufficient===true||!!venue.scheduleTravelReason)){
+      add('Schedule travel starting point',previous ? 'Previous reserved booking' : (venue.startingPointName || 'Business location'));
+      add('Estimated schedule travel time',minutes(previous ? venue.scheduleTravelTimeMinutes : venue.estimatedTravelTimeMinutes) || 'Not available');
+      if(previous) add('Available travel time',minutes(venue.availableTravelTimeMinutes) || 'Not available');
+      if(eligible) add('Travel feasibility','Sufficient at time of check');
+    }
+    if((unverified || outside || venue.status==='SCHEDULE_UNAVAILABLE') && venue.serviceabilityReason!==summaryMessage)add('Venue explanation',venue.serviceabilityReason);
+    if(venue.scheduleTravelReason && venue.scheduleTravelReason !== venue.serviceabilityReason && venue.scheduleTravelReason !== summaryMessage) add('Schedule travel explanation',venue.scheduleTravelReason);
+    if(!eligible&&!schedule.available&&schedule.message!==summaryMessage)add('Schedule result',schedule.message);
+    const list=document.createElement('dl');
+    for(const [label,value] of rows){
+      const row=document.createElement('div'),term=document.createElement('dt'),detail=document.createElement('dd');
+      const icon=document.createElement('i'),text=document.createElement('span');
+      icon.className='bi '+(availabilityIcons[label]||'bi-info-circle');icon.setAttribute('aria-hidden','true');text.textContent=label;
+      term.append(icon,text);detail.textContent=value;row.append(term,detail);list.append(row);
+    }
+    availabilityDetails.append(list);
+    if(eligible){
+      const fee=document.createElement('div'),caption=document.createElement('span'),amount=document.createElement('strong');
+      fee.className='availability-travel-fee';caption.textContent='Travel fee · added to your package';amount.textContent=money(Number(venue.travelFee));fee.append(caption,amount);availabilityDetails.append(fee);
     }
   }
-  $('stayOnBooking')?.addEventListener('click',()=>{backDialog.close();});
-  $('confirmBookingBack')?.addEventListener('click',()=>{
-    backDialog.close();allowBrowserBack=true;window.history.back();
-  });
-  window.addEventListener('popstate',event=>{
-    if(allowBrowserBack){
-      allowBrowserBack=false;
-      const index=event.state?.ariesConciergeStep;
-      if(Number.isInteger(index)&&index>=0&&index<=furthestStep){
-        if(index>0&&verifiedKey!==key()){show(0,true,'none');error('Check your venue and date again before continuing.');return;}
-        show(index,true,'none');
-      }
-      return;
-    }
-    // Restore the current wizard history entry while the user decides. No recursive popstate loop.
-    window.history.pushState({...window.history.state,ariesConciergeStep:step,ariesBookingGuard:true},'');
-    openBackConfirmation();
-  });
-  function valid(panel) { for (const input of panel.querySelectorAll('input,select')) { if(!input.disabled && !input.checkValidity()) { input.setAttribute('aria-invalid','true'); input.reportValidity(); return false; } } return true; }
-  async function json(url, options) { const response = await fetch(url, options); if(!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new Error('This check is unavailable. Please try again or sign in again.'); return response.json(); }
-  function invalidate() { verifiedKey = ''; venueResult = null; availableIds = []; $('locationResult').textContent = 'Continue to check travel and schedule availability.'; summary(); }
-  window.AriesLocation.init(invalidate,error);
-  let availabilityRequest = 0;
-  const availabilityDialog = $('bookingAvailabilityNotice');
   function closeAvailabilityNotice(){if(availabilityDialog?.open)availabilityDialog.close();}
-  $('closeAvailabilityNotice')?.addEventListener('click',closeAvailabilityNotice);
+  $('closeAvailabilityNotice')?.addEventListener('click',()=>{
+    const action=$('closeAvailabilityNotice').dataset.action;
+    if(action==='continue'){
+      if(step!==0||checking||!availabilityDialog?.open||!summaryKey||summaryKey!==key()||verifiedKey!==key()||!venueResult?.success||!venueResult.isServiceable||!availableIds.length||!window.AriesLocation.canCheck(true)){
+        closeAvailabilityNotice();error('Your selection changed. Check availability again.');return;
+      }
+      acceptedAvailabilityKey=summaryKey;closeAvailabilityNotice();show(1);return;
+    }
+    dismissAvailabilityNotice();
+    if(action==='location'){window.AriesLocation.correctWithMap?.();$('PartyVenue')?.focus();}
+    else if(action==='outside')$('PartyVenue')?.focus();
+    else if(action==='schedule')$('EventDate')?.focus();
+  });
+  $('editAvailabilityDetails')?.addEventListener('click',()=>{closeAvailabilityNotice();$('checkLocation')?.focus();});
+  function dismissAvailabilityNotice(){if(checking){availabilityRequest++;summaryKey='';acceptedAvailabilityKey='';verifiedKey='';venueResult=null;availableIds=[];setLocationStatus('neutral','Check your venue and schedule again.');summary();updateEventPreview();}closeAvailabilityNotice();}
+  $('closeAvailabilityX')?.addEventListener('click',dismissAvailabilityNotice);
+  availabilityDialog?.addEventListener('cancel',event=>{event.preventDefault();dismissAvailabilityNotice();});
+  availabilityDialog?.addEventListener('close',()=>{if(availabilityDialog.open)return;summaryKey='';if(!venueResult&&$('locationResult').dataset.state==='warning')setLocationStatus('error',$('bookingAvailabilityMessage').textContent);});
+  $('retryAvailabilityNotice')?.addEventListener('click',()=>checkLocation());
+  // A preliminary date check is independent of the full venue check. Neither
+  // its result nor its completion order can authorize progression.
+  let dateRequest=0;
   async function refreshAvailabilityNotice(){
     const date=$('EventDate').value,time=$('StartTime').value;
-    const request=++availabilityRequest;
-    if(!date||!time)return;
-    const status=$('bookingAvailabilityStatus'),message=$('bookingAvailabilityMessage');
-    status.textContent='Checking the selected date and time…';
-    message.textContent='Submitting a booking request does not guarantee a reservation. Administrative review is required.';
-    if(availabilityDialog?.showModal&&!availabilityDialog.open)availabilityDialog.showModal();
+    const request=++dateRequest,status=$('scheduleInlineStatus');
+    if(!status)return;
+    const showStatus=(state,message)=>{status.dataset.state=state;status.textContent=message;};
+    if(!date||!time){showStatus('neutral','');return;}
+    showStatus('neutral','Checking schedule…');
     try{
       const result=await json(form.dataset.scheduleUrl+'?'+new URLSearchParams({date,startTime:time}));
-      if(request!==availabilityRequest)return;
-      if(result.status==='invalid'){
-        status.textContent='Date or time needs attention';
-      }else if(!result.available){
-        status.textContent='Unavailable — this slot cannot be selected';
-      }else if(result.hasPendingReview){
-        status.textContent='Pending administrative review — not confirmed';
-      }else{
-        status.textContent='No confirmed or payment-locked conflict found at this time';
-      }
-      message.textContent=result.message+' All requests remain subject to administrative review and final confirmation.';
+      if(request!==dateRequest||date!==$('EventDate').value||time!==$('StartTime').value)return;
+      if(result.status==='invalid'||!result.available)showStatus('error',result.message||'Choose another date or time.');
+      else if(result.hasPendingReview)showStatus('warning','Other requests are pending review.');
+      else showStatus('neutral','No schedule conflict found so far. Final check requires the venue and package.');
     }catch{
-      if(request!==availabilityRequest)return;
-      status.textContent='Availability could not be verified';
-      message.textContent='Please try again. Do not assume the date or time is available until the server confirms it.';
+      if(request===dateRequest&&date===$('EventDate').value&&time===$('StartTime').value)showStatus('warning','Schedule check unavailable. Try again when continuing.');
     }
   }
   ['EventDate','StartTime'].forEach(id=>{
@@ -151,17 +241,26 @@
     const time=$('StartTime')?.value;
     if($('r2EventDate'))$('r2EventDate').textContent=date&&!Number.isNaN(date.getTime())?date.toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'}):'Choose an event date';
     if($('r2EventTime'))$('r2EventTime').textContent=time||'Choose a start time';
-    if($('r2EventVenue'))$('r2EventVenue').textContent=$('PartyVenue')?.value||'Choose an event venue';
+    if($('r2EventVenue'))$('r2EventVenue').textContent=venueResult?.displayName||$('PartyVenue')?.value||'Choose an event venue';
     if($('r2EventAvailability'))$('r2EventAvailability').textContent=venueResult?.success
-      ?'Schedule checked; subject to administrative confirmation':'Not yet verified';
+      ?'Venue and preliminary schedule checked. Not a reservation.':'Venue not yet checked';
+    if($('r2AvailabilityStatus'))$('r2AvailabilityStatus').dataset.state=venueResult?.success?'success':'neutral';
+    if($('r2VenueQuote')){ $('r2VenueQuote').hidden=!venueResult||!numberAvailable(venueResult.distanceKm)||!numberAvailable(venueResult.travelFee); if(!$('r2VenueQuote').hidden){$('r2VenueDistance').textContent=Number(venueResult.distanceKm).toFixed(2)+' km';$('r2VenueFee').textContent=money(venueResult.travelFee);} }
   }
   for(const id of ['EventDate','StartTime','PartyVenue'])$(id)?.addEventListener('input',updateEventPreview);
 
-  async function checkLocation(){
-    if(checking)return false;
+  async function checkLocation(automatic=false){
+    if(checking||step!==0||(automatic&&availabilityDialog?.open))return false;
+    clearTimeout(automaticCheckTimer);
+    if(automatic && [...panels[0].querySelectorAll('input,select')].some(input=>participates(input) && !input.checkValidity()))return false;
     if(!window.AriesLocation.canCheck()||!valid(panels[0]))return false;
-    checking=true;$('checkLocation').disabled=true;const checkedKey=key();
-    $('locationResult').textContent='Checking venue and schedule…';error('');
+    checking=true;summaryKey='';if(!automatic)acceptedAvailabilityKey='';$('checkLocation').disabled=true;const checkedKey=key(), request=++availabilityRequest;
+    setLocationStatus('neutral','Checking venue and schedule…');error('');
+    $('bookingAvailabilityStatus').textContent='Checking venue and schedule…';
+    availabilityActions('normal');
+    setAvailabilityAppearance('checking');
+    $('bookingAvailabilityMessage').textContent='Please wait for the server results.';
+    availabilityDetails?.replaceChildren();
     try{
       const payload={...window.AriesLocation.payload(),
         eventDate:$('EventDate').value,startTime:$('StartTime').value,
@@ -170,21 +269,29 @@
       const schedulePromise=json(form.dataset.scheduleUrl+'?'+new URLSearchParams({
         date:$('EventDate').value,startTime:$('StartTime').value}));
       const [venue,schedule]=await Promise.all([venuePromise,schedulePromise]);
-      if(checkedKey!==key())return false;
-      if(!venue.success||!venue.isServiceable)
-        throw new Error(venue.serviceabilityReason||venue.message||'The location is outside current service coverage.');
-      if(!schedule.available)throw new Error(schedule.message);
-      venueResult=venue;availableIds=schedule.availableIds;verifiedKey=checkedKey;
-      const pending=Boolean(venue.travelFeePending);
-      $('locationResult').textContent=(pending?'Location received for Staff review. Travel fee pending. ':
-        'Location confirmed by customer. Estimated distance: '+Number(venue.distanceKm).toFixed(2)+
-        ' km · Travel fee: '+money(venue.travelFee)+'. ')+schedule.message;
-      if($('bookingAvailabilityStatus')){
-        $('bookingAvailabilityStatus').textContent=schedule.status==='pending-review'
-          ?'Pending administrative review — not confirmed'
-          :schedule.available?'No confirmed or payment-locked conflict found at this time':'Unavailable — this slot cannot be selected';
-        $('bookingAvailabilityMessage').textContent=schedule.message+' Your booking request is not a confirmed reservation.';
-      }
+      if(step!==0||request!==availabilityRequest||checkedKey!==key())return false;
+      const unverified=locationUnverified(venue),outside=outsideCoverage(venue);
+      const missingQuote=!numberAvailable(venue.distanceKm)||!numberAvailable(venue.travelFee);
+      const locationProblem=unverified||(!outside && missingQuote);
+      const scheduleProblem=venue.status==='SCHEDULE_UNAVAILABLE'||venue.travelTimeInsufficient===true||((!venue.success||!venue.isServiceable)&&!outside&&!locationProblem)||!schedule.available||!Array.isArray(schedule.availableIds)||!schedule.availableIds.length;
+      const eligible=!locationProblem&&!outside&&!scheduleProblem&&venue.success&&venue.isServiceable;
+      const travelProblem=venue.status==='SCHEDULE_UNAVAILABLE'||venue.travelTimeInsufficient===true||(!venue.isServiceable&&!!venue.scheduleTravelReason&&!locationProblem&&!outside);
+      const scheduleLabel=({'date-blocked':'Date unavailable','daily-capacity':'Daily booking limit reached','reserved-overlap':'Existing reservation conflict','turnaround-conflict':'Insufficient time between events','no-package':'No package available'})[schedule.reasonCode] || 'Schedule unavailable';
+      availabilityActions(locationProblem?'location':outside?'outside':scheduleProblem?'schedule':eligible?'continue':'normal');
+      $('bookingAvailabilityStatus').textContent=venue.status==='PROVIDER_UNAVAILABLE' ? 'Temporary provider error' : locationProblem ? 'Location confirmation required' : outside ? 'Venue is not serviceable' : scheduleProblem ? (!schedule.available?scheduleLabel:travelProblem?'Travel time cannot be accommodated':'Schedule unavailable') : schedule.hasPendingReview||venue.requiresManualReview ? 'Other requests may be pending review' : 'Preliminary availability';
+      setAvailabilityAppearance(locationProblem?'warning':outside||scheduleProblem?'error':schedule.hasPendingReview||venue.requiresManualReview?'warning':'success');
+      const blockedMessage=locationProblem||outside ? venue.serviceabilityReason :
+        !schedule.available ? schedule.message : !Array.isArray(schedule.availableIds)||!schedule.availableIds.length ? 'No available package fits this schedule. Choose another date or time.' : venue.scheduleTravelReason||(travelProblem?venue.serviceabilityReason:null)||'This schedule cannot be confirmed. Please choose another date or time.';
+      const summaryMessage=locationProblem||outside||scheduleProblem ? (blockedMessage||'Please check your selection and try again.') : (schedule.hasPendingReview||venue.requiresManualReview?'Your venue is within our service area. Other requests may still be under review.':'Your venue is within our service area. No schedule conflict has been detected so far.');
+      $('bookingAvailabilityMessage').textContent=summaryMessage;
+      renderAvailability(venue,schedule,summaryMessage,eligible);
+      if(locationProblem)throw new Error(venue.serviceabilityReason||venue.message||'Choose a precise venue or retry location verification.');
+      if(outside||!venue.success||!venue.isServiceable)
+        throw new Error(blockedMessage||venue.message||'This location or schedule cannot be used.');
+      if(scheduleProblem||!Array.isArray(schedule.availableIds)||!schedule.availableIds.length)throw new Error(blockedMessage||schedule.message||'Choose another schedule.');
+      venueResult=venue;availableIds=Array.isArray(schedule.availableIds) ? schedule.availableIds : [];verifiedKey=checkedKey;
+      setLocationStatus('success',locationLabel(venue)+' · '+Number(venue.distanceKm).toFixed(2)+' km straight-line · Travel fee: '+money(venue.travelFee));
+      if(automatic)closeAvailabilityNotice();
       for(const option of form.querySelectorAll('[data-package-option]')){
         const input=option.querySelector('input');
         input.disabled=!availableIds.includes(Number(input.value));option.hidden=input.disabled;
@@ -193,11 +300,17 @@
       if(!selectedPackage())$('customizePackage').hidden=true;
       $('checkedSchedule').textContent=
         new Date($('EventDate').value+'T12:00:00').toLocaleDateString('en-PH',
-        {month:'short',day:'numeric',year:'numeric'})+' · '+$('StartTime').value+' · '+$('PartyVenue').value;
-      summary();updateEventPreview();return true;
-    }catch(e){verifiedKey='';venueResult=null;$('locationResult').textContent=e.message;error(e.message);
+        {month:'short',day:'numeric',year:'numeric'})+' · '+$('StartTime').value+' · '+(venue.displayName||$('PartyVenue').value);
+      summary();updateEventPreview();
+      if(!automatic){summaryKey=checkedKey;openAvailabilityNotice();if(!availabilityDialog?.open){summaryKey='';error('Availability summary is unavailable. Please reload and try again.');return false;}}
+      return true;
+    }catch(e){if(step!==0||request!==availabilityRequest||checkedKey!==key())return false;
+      summaryKey='';acceptedAvailabilityKey='';verifiedKey='';venueResult=null;availableIds=[];error('');
+      if(!availabilityDetails?.childElementCount){$('bookingAvailabilityStatus').textContent=e.status===503?'Temporary provider error':'Location confirmation required';$('bookingAvailabilityMessage').textContent=e.message;setAvailabilityAppearance('warning');availabilityActions('location');}
+      setLocationStatus('error',e.message||'Check your venue and schedule again.');
+      if(!automatic){openAvailabilityNotice();setLocationStatus('warning','Review the availability notice to continue.');}
       summary();updateEventPreview();return false;
-    }finally{checking=false;$('checkLocation').disabled=false;}
+    }finally{checking=false;$('checkLocation').disabled=false;if(checkedKey!==key())scheduleAutomaticCheck();}
   }
 
   function renderInclusions(restore = false) {
@@ -233,18 +346,17 @@
   form.querySelectorAll('[name="ServiceId"]').forEach(r => r.addEventListener('change', () => renderInclusions()));
   function summary(){
     const pack=selectedPackage(),discount=removed().length?2000:0;
-    const pending=Boolean(venueResult?.travelFeePending);
     $('summaryPackage').textContent=pack?.Name||'Choose a package';
     $('summaryBase').textContent=pack?money(pack.Price):'—';
     $('summaryDiscount').textContent=pack?money(discount):'—';
-    $('summaryTravel').textContent=venueResult?(pending?'Pending Staff review':money(venueResult.travelFee)):'Check venue first';
+    $('summaryTravel').textContent=venueResult&&numberAvailable(venueResult.travelFee)?money(venueResult.travelFee):'Check venue first';
     const subtotal=pack?Math.max(0,pack.Price-discount):null;
     const total=subtotal!==null&&venueResult
-      ?money(pending?subtotal:Math.max(0,subtotal+Number(venueResult.travelFee||0))):'—';
+      ?money(Math.max(0,subtotal+Number(venueResult.travelFee))):'—';
     $('summaryTotal').textContent=total;
-    $('summaryTotalLabel').textContent=pending?'Estimated subtotal':'Estimated total';
-    $('summaryTravelPendingNote').hidden=!(pack&&venueResult&&pending);
-    if($('summaryPeek'))$('summaryPeek').textContent=!pack?'Choose an experience':pending?'Travel fee pending':'Estimate ready';
+    $('summaryTotalLabel').textContent='Estimated total';
+    $('summaryTravelPendingNote').hidden=true;
+    if($('summaryPeek'))$('summaryPeek').textContent=!pack?'Choose an experience':venueResult?'Estimate ready':'Check venue first';
   }
 
   // The server sends the same eight-category policy used for validation and normalization.
@@ -278,7 +390,7 @@
     const endMinutes=startMinutes+(selectedPackage()?.DurationInHours||0)*60;
     const clock=value=>new Intl.DateTimeFormat('en-PH',{hour:'numeric',minute:'2-digit',timeZone:'UTC'}).format(new Date(Date.UTC(2000,0,1,0,value)));
     const scheduleTime=clock(startMinutes)+'–'+clock(endMinutes)+(endMinutes>=1440?' (next day)':'');
-    const groups = [['Location & date',0,[['Venue',$('PartyVenue').value],['Selection method',window.AriesLocation.methodLabel()],['Travel assessment',venueResult?.travelFeePending?'Pending Staff confirmation':'Estimate available'],['Nearby directions',$('VenueDirections').value||'None'],['Date',date.toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})],['Time',scheduleTime],['Duration',(selectedPackage()?.DurationInHours || 0)+' hours']]],['Package',1,[['Package',selectedPackage()?.Name || ''],['Package price',money(selectedPackage()?.Price||0)],['Customization discount',money(removed().length?2000:0)],['Removed inclusions',selectedPackage()?.Inclusions.filter(i=>removed().includes(i.Id)).map(i=>i.Name).join(', ') || 'None']]],['Event details',2,[['Event',$('EventType').value],['Guests',$('PaxCount').value],['Contact',$('ContactPerson').value],['Phone',$('ContactNumber').value]]]];
+    const groups = [['Location & date',0,[['Venue',venueResult?.displayName||$('PartyVenue').value],['Nearby directions',$('VenueDirections').value||'None'],['Date',date.toLocaleDateString('en-PH',{year:'numeric',month:'long',day:'numeric'})],['Time',scheduleTime],['Duration',(selectedPackage()?.DurationInHours || 0)+' hours']]],['Package',1,[['Package',selectedPackage()?.Name || ''],['Package price',money(selectedPackage()?.Price||0)],['Customization discount',money(removed().length?2000:0)],['Removed inclusions',selectedPackage()?.Inclusions.filter(i=>removed().includes(i.Id)).map(i=>i.Name).join(', ') || 'None']]],['Event details',2,[['Event',$('EventType').value],['Guests',$('PaxCount').value],['Contact',$('ContactPerson').value],['Phone',$('ContactNumber').value]]]];
     for(const [id,label] of [['Motif','Motif'],['PartyTheme','Party theme'],['CelebrantName','Celebrant'],['Age','Age']]) if(!$(id).disabled && $(id).value) groups[2][2].push([label,$(id).value]);
     for(const [title,index,rows] of groups){
       const section=document.createElement('section');section.className='cn-review-block';
@@ -293,19 +405,19 @@
     error(''); if(!valid(panels[step])) return;
     button.disabled=true; const oldNodes=[...button.childNodes];button.textContent=step===0?'Checking availability…':'Checking…';
     try {
-      if(step === 0 && (verifiedKey !== key()) && !await checkLocation()) return;
-      if(step === 0 && verifiedKey !== key()) return;
-      if(step === 1) { const pack=selectedPackage(); if(!pack) { error('Choose an available package.'); return; } const check=await json(form.dataset.scheduleUrl+'?'+new URLSearchParams({date:$('EventDate').value,startTime:$('StartTime').value,serviceId:pack.Id})); if(!check.available) { error(check.message); return; } if(selectedPackage()?.Id !== pack.Id || verifiedKey !== key()) { error('Your selection changed. Please check it again before continuing.'); return; } }
+      if(step === 0) { await checkLocation(); return; }
+      if(step === 1) { const pack=selectedPackage(); if(!pack) { error('Choose an available package.'); return; } const check=await json(form.dataset.scheduleUrl+'?'+new URLSearchParams({date:$('EventDate').value,startTime:$('StartTime').value,serviceId:pack.Id})); if(!check.available) { error(check.message); return; } if(step!==1 || selectedPackage()?.Id !== pack.Id || verifiedKey !== key() || acceptedAvailabilityKey !== key()) { error('Your selection changed. Please check it again before continuing.'); return; } }
       show(step+1);
     } catch(e) { error(e.message); } finally { button.disabled=false;button.replaceChildren(...oldNodes); }
   }));
   form.querySelectorAll('[data-back]').forEach(button=>button.addEventListener('click',()=>{
     if(step<=0)return;
-    openBackConfirmation();
+    if(window.history.state?.ariesPreviousStep===step-1)window.history.back();
+    else show(step-1,true,'replace');
   }));
   form.addEventListener('submit',event=>{
     if(form.getAttribute('aria-busy')==='true'){event.preventDefault();return;}
-    if(step!==3||verifiedKey!==key()){event.preventDefault();show(0);error('Check your location and date before submitting.');return;}
+    if(step!==3||verifiedKey!==key()||acceptedAvailabilityKey!==key()){event.preventDefault();show(0);error('Check your location and date before submitting.');return;}
     for(let i=0;i<panels.length;i++){
       const invalid=[...panels[i].querySelectorAll('input,select,textarea')]
         .find(input=>!input.disabled&&!input.checkValidity());
@@ -318,8 +430,9 @@
     }
     if($('AcceptTerms').value!=='true'){event.preventDefault();error('You must accept the Terms and Conditions.');return;}
     window.BookingExperience?.busy(form,event);
+    if(!event.defaultPrevented){submitting=true;setTimeout(()=>{if(event.defaultPrevented)submitting=false;},0);}
   });
   renderInclusions(true); eventFields(); show(0,false,'replace');
-  if(window.history?.replaceState)window.history.replaceState({...window.history.state,ariesConciergeStep:0,ariesBookingGuard:true},'');
+  if(window.history?.replaceState)window.history.replaceState({...window.history.state,ariesConciergeStep:0,ariesPreviousStep:null},'');
   if($('EventDate')?.value&&$('StartTime')?.value)refreshAvailabilityNotice();
 })();

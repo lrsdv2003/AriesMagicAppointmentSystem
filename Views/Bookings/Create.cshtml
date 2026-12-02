@@ -9,7 +9,8 @@
     var packageData = packages.Select(p => new { p.Id, p.Name, p.Price, p.DurationInHours, Inclusions = p.Inclusions.OrderBy(i => i.Id).Select(i => new { i.Id, i.Name, i.IsRemovable }) });
 }
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
-<link rel="stylesheet" href="~/css/booking-create.css" asp-append-version="true" /><div class="cn-page cn-booking-page r2-booking-wizard">
+<link rel="stylesheet" href="~/css/booking-create.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/availability-modal.css" asp-append-version="true" /><div class="cn-page cn-booking-page r2-booking-wizard">
     <header class="cn-page-heading"><div><p class="cn-kicker">Concierge booking</p><h1>Plan your event.</h1></div><p>Four steps. One thoughtful celebration.</p></header>
 @if (!packages.Any())
 {
@@ -18,7 +19,7 @@
 else
 {
 <noscript><p class="cn-notice">Enable JavaScript to search venues and check availability in this guided form.</p></noscript>
-<form asp-action="SubmitBooking" method="post" id="clientBookingWizard" novalidate data-search-url="@Url.Action("SearchVenue")" data-venue-url="@Url.Action("CheckVenueServiceability")" data-schedule-url="@Url.Action("CheckScheduleAvailability")">
+<form asp-action="SubmitBooking" method="post" id="clientBookingWizard" data-booking-ui-revision="premium-unified-v3" novalidate data-search-url="@Url.Action("SearchVenue")" data-venue-url="@Url.Action("CheckVenueServiceability")" data-schedule-url="@Url.Action("CheckScheduleAvailability")">
     @Html.AntiForgeryToken()
     <input type="hidden" name="AcceptedTermsVersion" value="2026-11-08-v3" />
     <div asp-validation-summary="All" class="cn-error-summary" role="alert" tabindex="-1" data-booking-errors></div>
@@ -33,12 +34,13 @@ else
              <dl><div><dt><i class="bi bi-calendar-event" aria-hidden="true"></i> Date</dt><dd id="r2EventDate">Choose an event date</dd></div>
              <div><dt><i class="bi bi-clock" aria-hidden="true"></i> Time</dt><dd id="r2EventTime">Choose a start time</dd></div>
              <div><dt><i class="bi bi-geo-alt" aria-hidden="true"></i> Venue</dt><dd id="r2EventVenue">Choose an event venue</dd></div></dl>
-             <p class="r2-event-availability"><i class="bi bi-info-circle" aria-hidden="true"></i><span id="r2EventAvailability">Availability not checked</span></p>
+             <p class="r2-event-availability" id="r2AvailabilityStatus" data-state="neutral"><i class="bi bi-info-circle" aria-hidden="true"></i><span id="r2EventAvailability">Availability not checked</span></p>
+             <dl id="r2VenueQuote" hidden><div><dt>Distance (straight-line)</dt><dd id="r2VenueDistance">—</dd></div><div><dt>Travel fee</dt><dd id="r2VenueFee">—</dd></div></dl>
             </div>
             <div id="summaryContent" class="cn-quote">
                 <p id="summaryPackage" class="cn-quote-title">Choose a package</p>
                 <dl><div><dt>Package price</dt><dd id="summaryBase">—</dd></div><div><dt>Customization discount</dt><dd id="summaryDiscount">—</dd></div><div><dt>Travel fee</dt><dd id="summaryTravel">Check venue first</dd></div><div class="cn-total pro-estimate-total"><dt id="summaryTotalLabel">Estimated total</dt><dd id="summaryTotal">—</dd></div></dl>
-                <p class="pro-estimate-pending" id="summaryTravelPendingNote" hidden>Plus travel fee — Pending Staff review. The final total will be confirmed after location review.</p>
+                <p class="pro-estimate-pending" id="summaryTravelPendingNote" hidden>A verified location is required to calculate the travel fee.</p>
                 <p class="cn-deposit">Minimum downpayment <strong>₱@Model.RequiredDownpayment.ToString("N0")</strong><span>After Staff approval</span></p>
                 <p class="cn-help">Estimate only. Rechecked when you submit.</p>
             </div>
@@ -47,65 +49,41 @@ else
     <div class="cn-task">
     <section class="cn-panel" data-step="0" aria-labelledby="locationTitle">
 
-        <div class="cn-panel-heading"><h2 id="locationTitle" tabindex="-1"><i class="bi bi-geo-alt" aria-hidden="true"></i> Location &amp; Date</h2><p>Choose your schedule and venue. Only the fields marked by your selected method are required.</p></div>
+        <div class="cn-panel-heading"><h2 id="locationTitle" tabindex="-1"><i class="bi bi-geo-alt" aria-hidden="true"></i> Location &amp; Date</h2><p>Choose your schedule and exact event venue.</p></div>
         <fieldset class="cn-fieldset"><legend>Your date & time</legend><div class="cn-fields">
             <div class="cn-field"><label asp-for="EventDate">Event date</label><input asp-for="EventDate" type="date" min="@AriesMagicAppointmentSystem.Services.FeedbackPolicy.BusinessNow.Date.AddDays(AriesMagicAppointmentSystem.Models.BookingRules.MinimumAdvanceDays).ToString("yyyy-MM-dd")" max="@AriesMagicAppointmentSystem.Services.FeedbackPolicy.BusinessNow.Date.AddYears(AriesMagicAppointmentSystem.Models.BookingRules.MaximumAdvanceYears).ToString("yyyy-MM-dd")" class="cn-input" required aria-describedby="dateHelp EventDateError"/><span asp-validation-for="EventDate" id="EventDateError" class="cn-field-error"></span></div>
             <div class="cn-field"><label asp-for="StartTime">Start time</label><input asp-for="StartTime" type="time" class="cn-input" required/><span asp-validation-for="StartTime" id="StartTimeError" class="cn-field-error"></span></div>
-        </div><p class="cn-help" id="dateHelp">Choose a date from today through the next five years.</p></fieldset>
-        <fieldset class="cn-fieldset cn-location-selector"><legend>Your venue</legend>
+        </div><p class="cn-help" id="dateHelp">Choose a date from today through the next five years.</p><p id="scheduleInlineStatus" class="cn-help" role="status" aria-live="polite"></p></fieldset>
+        <fieldset class="cn-fieldset cn-location-selector"><legend>Your event venue</legend>
             <input asp-for="VenueSelectionMethod" type="hidden" id="VenueSelectionMethod"/>
             <input asp-for="VenueLatitude" type="hidden"/>
             <input asp-for="VenueLongitude" type="hidden"/>
-            <div class="cn-location-methods" role="group" aria-label="How to choose your venue">
-                <button type="button" class="cn-button cn-secondary" data-location-method="Search" aria-pressed="true">Search address</button>
-                <button type="button" class="cn-button cn-secondary" data-location-method="MapPin" aria-pressed="false">Set a map pin</button>
-                <button type="button" class="cn-button cn-secondary" data-location-method="Manual" aria-pressed="false">Enter manually</button>
-            </div>
-            <div class="cn-field" data-location-panel="Search">
-                <label asp-for="PartyVenue">Event venue or full address</label>
-                <div class="cn-search"><input asp-for="PartyVenue" class="cn-input" autocomplete="off" required
-                    aria-describedby="venueHelp PartyVenueError" placeholder="Venue, landmark, street, city or province"/>
+            <div class="cn-field">
+                <label asp-for="PartyVenue">Event venue or complete address</label>
+                <div class="cn-search"><input asp-for="PartyVenue" class="cn-input" autocomplete="off" required maxlength="500"
+                    aria-describedby="venueHelp PartyVenueError" placeholder="Venue, street, barangay or city"/>
                     <button type="button" class="cn-button cn-secondary" id="findVenue">Search</button></div>
                 <span asp-validation-for="PartyVenue" id="PartyVenueError" class="cn-field-error"></span>
-                <p class="cn-help" id="venueHelp">Search once, choose a result, then confirm or adjust the pin. Some results may show only an approximate area.</p>
+                <p class="cn-help" id="venueHelp">Search for your venue, or enter the address and select its exact location on the map.</p>
                 <div id="venueResults" class="cn-search-results" role="region" aria-label="Venue search results" aria-live="polite"></div>
-                <p id="venueChoice" class="cn-selected-address" hidden></p>
             </div>
-            <div class="cn-field" data-location-panel="MapPin" hidden>
-                <label for="mapVenueAddress">Event venue or full written address</label>
-                <input id="mapVenueAddress" class="cn-input" maxlength="500"
-                    placeholder="Venue and detailed address for this pin"/>
-                <p class="cn-help">Tap the map to place your pin, or drag it to the exact event entrance. This position is customer-provided and Staff may need to review it.</p>
-            </div>
-            <div class="cn-manual-fields" data-location-panel="Manual" hidden>
-                <p class="cn-help">No map result? Enter enough detail for Staff to find the venue. Postal code and venue name are optional.</p>
-                <div class="cn-fields">
-                    <div class="cn-field"><label asp-for="ManualVenueName">Venue or establishment (optional)</label><input asp-for="ManualVenueName" class="cn-input" maxlength="120"/></div>
-                    <div class="cn-field"><label asp-for="ManualStreet">House/building, street or subdivision</label><input asp-for="ManualStreet" class="cn-input" maxlength="180"/></div>
-                    <div class="cn-field"><label asp-for="ManualBarangay">Barangay</label><input asp-for="ManualBarangay" class="cn-input" maxlength="100"/></div>
-                    <div class="cn-field"><label asp-for="ManualCity">City / municipality</label><input asp-for="ManualCity" class="cn-input" maxlength="100"/></div>
-                    <div class="cn-field"><label asp-for="ManualProvince">Province / Metro Manila</label><input asp-for="ManualProvince" class="cn-input" maxlength="100"/></div>
-                    <div class="cn-field"><label asp-for="ManualPostalCode">Postal code (optional)</label><input asp-for="ManualPostalCode" class="cn-input" maxlength="12"/></div>
-                </div>
-                <p class="cn-help">City and province plus a street/subdivision or barangay are needed. Your request can continue without map coordinates.</p>
+            <div id="venueMapSection" class="cn-location-map-section">
+                <div id="venuePinMap" class="cn-location-map" role="region" aria-label="Interactive event venue map"></div>
+                <p class="cn-help">Zoom in and select the exact event location. Drag the pin to adjust it.</p>
+                <p id="pinCoordinates" class="cn-help" role="status" aria-live="polite"></p>
             </div>
             <div class="cn-field cn-location-directions">
                 <label asp-for="VenueDirections">Nearby landmark or directions (optional)</label>
                 <textarea asp-for="VenueDirections" class="cn-input" rows="2" maxlength="500"
                     placeholder="Example: entrance beside the barangay hall"></textarea>
             </div>
-            <div id="venueMapSection" class="cn-location-map-section" hidden>
-                <div id="venuePinMap" class="cn-location-map" role="region" aria-label="Interactive event venue map"></div>
-                <p class="cn-help">Map tiles © OpenStreetMap contributors. Pin positions are customer-provided, not independently verified.</p>
-                <div id="pinCoordinates" class="cn-help" aria-live="polite"></div>
-            </div>
             <label class="cn-check cn-location-confirm">
-                <input asp-for="CustomerConfirmedLocation" type="checkbox"/>
-                <span>I confirm that this is the event location or address I want Staff to review.</span>
+                <input asp-for="CustomerConfirmedLocation" type="checkbox" disabled/>
+                <span>I confirm that this is the precise event location.</span>
             </label>
             <p id="venueSelectionNotice" class="cn-help" role="status" aria-live="polite"></p>
         </fieldset>
-        <div id="locationResult" class="cn-notice" role="status" aria-live="polite">Travel and schedule availability are checked before you continue.</div>
+        <div id="locationResult" class="cn-notice" role="status" aria-live="polite">Confirm your venue to calculate the travel fee.</div>
         <div class="cn-actions"><button type="button" class="cn-button cn-primary" id="checkLocation" data-next>Check availability & continue <span aria-hidden="true">→</span></button></div>
     </section>
     <section class="cn-panel" data-step="1" aria-labelledby="packageTitle" hidden>
@@ -157,17 +135,21 @@ else
     </div>
     </div>
 </form>
-<dialog id="bookingBackConfirm" class="cn-terms-dialog cn-booking-notice-dialog" aria-labelledby="bookingBackTitle">
-    <header><h2 id="bookingBackTitle">Leave Booking Process?</h2></header>
-    <p>Are you sure you want to go back to the previous step? Your current booking progress may be affected.</p>
-    <div class="cn-actions"><button type="button" id="stayOnBooking" class="cn-button cn-secondary">Stay on This Page</button><button type="button" id="confirmBookingBack" class="cn-button cn-primary">Go Back</button></div>
-</dialog>
-<dialog id="bookingAvailabilityNotice" class="cn-terms-dialog cn-booking-notice-dialog" aria-labelledby="bookingAvailabilityTitle">
-    <header><h2 id="bookingAvailabilityTitle">Booking Availability Notice</h2></header>
-    <p id="bookingAvailabilityStatus" class="cn-notice" role="status" aria-live="polite"></p>
-    <p id="bookingAvailabilityMessage">Please be informed that your selected event date and time are subject to availability and administrative confirmation.</p>
-    <p>Your booking request is not yet a confirmed reservation. You will receive a notification once your request has been reviewed.</p>
-    <div class="cn-actions"><button type="button" id="closeAvailabilityNotice" class="cn-button cn-primary">Understood</button></div>
+<dialog id="bookingAvailabilityNotice" data-mode="blocking" class="cn-terms-dialog cn-booking-notice-dialog" aria-labelledby="bookingAvailabilityTitle" aria-describedby="bookingAvailabilityMessage bookingAvailabilityDisclaimer">
+    <header class="availability-modal-header">
+        <div class="availability-modal-brand"><i class="bi bi-stars" aria-hidden="true"></i><div><strong>Aries d’ Magic Artist</strong><span>The Wonder Studio</span></div></div>
+        <button type="button" id="closeAvailabilityX" class="availability-modal-close" aria-label="Close availability notice"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+    </header>
+    <div class="availability-modal-body">
+        <h2 id="bookingAvailabilityTitle">Booking Availability Notice</h2>
+        <div class="availability-modal-summary" id="bookingAvailabilitySummary" data-state="checking" role="status" aria-live="polite">
+            <i id="bookingAvailabilityIcon" class="bi bi-hourglass-split" aria-hidden="true"></i>
+            <div><p id="bookingAvailabilityStatus"></p><p id="bookingAvailabilityMessage">Please be informed that your selected event date and time are subject to availability and administrative confirmation.</p></div>
+        </div>
+        <div id="bookingAvailabilityDetails" aria-live="polite"></div>
+        <p id="bookingAvailabilityDisclaimer" class="availability-modal-disclaimer">Choose an eligible venue and schedule before continuing.</p>
+    </div>
+    <div class="cn-actions availability-modal-footer"><button type="button" id="retryAvailabilityNotice" class="cn-button cn-secondary" hidden>Retry verification</button><button type="button" id="closeAvailabilityNotice" class="cn-button cn-primary">Understood</button><button type="button" id="editAvailabilityDetails" class="cn-button availability-edit" hidden>Edit booking details</button></div>
 </dialog>
 <script type="application/json" id="wizardPackages">@Html.Raw(JsonSerializer.Serialize(packageData))</script>
 <script type="application/json" id="wizardRemoved">@Html.Raw(JsonSerializer.Serialize(Model.RemovedInclusionIds))</script>

@@ -3,15 +3,15 @@
 @{ ViewData["Title"]="Reschedule request submitted";ViewData["BookingExperience"]=true; }
 <link rel="stylesheet" href="~/css/client-submission.css" asp-append-version="true" />
 <div class="cn-page cn-reschedule-page r2-reschedule-wizard">
- <header class="cn-page-heading"><div><p class="cn-kicker">Reschedule booking</p><h1>Request submitted.</h1><p>Staff will review your proposed date and time.</p></div></header>
+ <header class="cn-page-heading"><div><p class="cn-kicker">Reschedule booking</p><h1>Request submitted.</h1><p>Track your request and its decision in Request history.</p></div></header>
  <ol class="cr-steps r2-reschedule-steps" aria-label="Reschedule progress"><li class="is-done"><span>New schedule</span></li><li class="is-done"><span>Review</span></li><li class="is-active" aria-current="step"><span>Request submitted</span></li></ol>
- <section class="cn-panel r2-reschedule-confirmation" role="status"><div class="r2-success-icon"><i class="bi bi-check2-circle" aria-hidden="true"></i></div><span class="r2-success-label">Request RS-@Model.Id.ToString("D3")</span><h2>Your rescheduling request is saved.</h2><p>Request status: <strong>@Model.Status</strong>. Your current booking schedule remains unchanged while Staff reviews the proposed date and time.</p>
+ <section class="cn-panel r2-reschedule-confirmation" role="status"><div class="r2-success-icon"><i class="bi bi-check2-circle" aria-hidden="true"></i></div><span class="r2-success-label">Request RS-@Model.Id.ToString("D3")</span><h2>Your rescheduling request is saved.</h2><p>Request status: <strong>@Model.Status</strong>. @(Model.Status == RescheduleRequestStatus.Pending && Model.Booking?.Status == BookingStatus.Confirmed ? "Your current schedule remains reserved while Staff reviews the request." : "Check your booking for its current schedule and status.")</p>
   <dl class="r2-reschedule-review-list">
     <div><dt>Booking ID</dt><dd>BK-@Model.Booking?.CreatedAt.Year-@Model.BookingId.ToString("D3")</dd></div>
-    <div><dt>Current schedule</dt><dd>@(Model.OriginalDate?.ToString("MMM d, yyyy")??Model.Booking?.EventDate.ToString("MMM d, yyyy")) · @(Model.OriginalStartTime?.ToString("h:mm tt")??Model.Booking?.StartTime.ToString("h:mm tt"))</dd></div>
-    <div><dt>Requested schedule</dt><dd>@Model.RequestedDate.ToString("MMM d, yyyy") · @Model.RequestedStartTime.ToString("h:mm tt")</dd></div>
-    <div><dt>Review status</dt><dd><span class="r2-mini-status r2-mini-warning">@Model.Status</span></dd></div>
+    <div><dt>Original schedule</dt><dd>@(Model.OriginalStartTime?.ToString("MMM d, yyyy h:mm tt") ?? "Not recorded") – @(Model.OriginalEndTime?.ToString("MMM d, yyyy h:mm tt") ?? "Not recorded")</dd></div>
+    <div><dt>Requested schedule</dt><dd>@Model.RequestedStartTime.ToString("MMM d, yyyy h:mm tt") – @Model.RequestedEndTime.ToString("MMM d, yyyy h:mm tt")</dd></div>
+    <div><dt>Review status</dt><dd><span class="r2-mini-status @(Model.Status == RescheduleRequestStatus.Approved ? "r2-mini-success" : Model.Status == RescheduleRequestStatus.Rejected ? "r2-mini-danger" : "r2-mini-warning")">@Model.Status</span></dd></div>
   </dl>
-  <div class="cn-actions"><a asp-controller="Bookings" asp-action="Details" asp-route-id="@Model.BookingId" class="cn-button cn-primary">View booking <i class="bi bi-arrow-right" aria-hidden="true"></i></a><a asp-controller="Bookings" asp-action="MyBookings" class="cn-button cn-secondary">My bookings</a></div>
+  <div class="cn-actions"><a asp-controller="Bookings" asp-action="Details" asp-route-id="@Model.BookingId" class="cn-button cn-primary">View booking <i class="bi bi-arrow-right" aria-hidden="true"></i></a><a asp-action="MyRequests" class="cn-button cn-secondary">Request history</a></div>
  </section>
 </div>

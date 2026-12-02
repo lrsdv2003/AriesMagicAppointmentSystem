@@ -7,6 +7,16 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 internal static class InitialPaymentWindowTests
 {
+    private sealed class DeniedScheduleLock : IScheduleApplicationLock
+    {
+        public int Attempts { get; private set; }
+        public Task<ScheduleApplicationLockResult> AcquireAsync(DateTime date, CancellationToken cancellationToken = default)
+        {
+            Attempts++;
+            return Task.FromResult(new ScheduleApplicationLockResult(false, "Synthetic lock denial"));
+        }
+    }
+
     private static int checks;
     private static void Check(bool ok, string label)
     {
@@ -78,6 +88,17 @@ internal static class InitialPaymentWindowTests
             Make("confirmed",BookingStatus.Confirmed,25);
             Make("completed",BookingStatus.Completed,25);
             db.ChangeTracker.Clear();
+
+            // This exercises the real SQL transaction with an injected denied lock. It is not
+            // a test of SQL Server application-lock acquisition or concurrency.
+            var denied = new DeniedScheduleLock();
+            var blockedExpiration = new BookingExpirationService(
+                db,null!,new SystemActivityService(db),NullLogger<BookingExpirationService>.Instance,denied);
+            Check(await blockedExpiration.ExpireOverdueBookingsAsync()==0 && denied.Attempts>0,
+                "Denied schedule lock prevents expiration and retries later");
+            Check(await db.Bookings.AsNoTracking().AnyAsync(b=>b.Id==cases["overdue"] && b.Status==BookingStatus.AwaitingDownpayment)
+                && !await db.BookingTimelines.AnyAsync(t=>t.BookingId==cases["overdue"] && t.EventType==TimelineEventType.BookingExpired),
+                "Denied lock leaves booking and expiration timeline unchanged");
 
             var expiration = new BookingExpirationService(
                 db,null!,new SystemActivityService(db),NullLogger<BookingExpirationService>.Instance);

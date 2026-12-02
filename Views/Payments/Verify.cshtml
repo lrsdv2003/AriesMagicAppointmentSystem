@@ -6,6 +6,9 @@
     ViewData["Title"] = "Payment Verification";
     var ocr = Model.OcrVerifications.Where(x => x.VerificationPurpose == OcrVerificationPurposes.PaymentProof).OrderByDescending(x => x.ProcessedAt).FirstOrDefault();
     var finance = ViewBag.FinancialSummary as BookingFinancialSummaryViewModel;
+    var priorityClaim = ViewBag.PriorityClaim as PaymentPriorityClaim;
+    var priorityEnabled = ViewBag.PriorityEnabled is true;
+    string PriorityTime(DateTime? utc) => utc.HasValue ? AriesMagicAppointmentSystem.Services.InitialPaymentWindowPolicy.FormatManila(utc.Value) : "Not yet recorded";
     var isOwner = User.IsInRole("Owner");
     var pending = Model.Status == PaymentStatus.Pending;
     var expectedAtUpload = Model.ExpectedAmountAtUpload ?? Model.Amount;
@@ -35,6 +38,23 @@
     @if (TempData["Error"] != null) { <div class="alert alert-danger" role="alert">@TempData["Error"]</div> }
     <div class="owner-booking-detail-layout">
         <div class="owner-booking-detail-main" aria-label="Payment review information">
+@if (priorityClaim != null)
+{
+    <section class="owner-review-card" aria-label="Payment priority">
+        <h2>Payment priority</h2>
+        <dl class="owner-detail-grid">
+            <div><dt>Receipt submitted</dt><dd>@PriorityTime(priorityClaim.ReceiptAcceptedAtUtc)</dd></div>
+            <div><dt>Verified transaction</dt><dd>@PriorityTime(priorityClaim.VerifiedTransactionAtUtc)</dd></div>
+            <div><dt>Receipt deadline</dt><dd>@PriorityTime(priorityClaim.SubmissionDeadlineUtc)</dd></div>
+            <div><dt>Competition closes</dt><dd>@PriorityTime(priorityClaim.Memberships.Select(m => (DateTime?)m.Window.ClosesAtUtc).Min())</dd></div>
+            <div><dt>Eligibility</dt><dd>@priorityClaim.Eligibility</dd></div>
+            <div><dt>Payment status</dt><dd>@Model.Status</dd></div>
+            <div><dt>Allocation</dt><dd>@priorityClaim.Allocation</dd></div>
+            @if (!string.IsNullOrWhiteSpace(priorityClaim.AllocationReason)) { <div><dt>Resolution</dt><dd>@priorityClaim.AllocationReason</dd></div> }
+        </dl>
+        @if (!priorityEnabled) { <p role="alert">Priority review is currently unavailable. Contact the administrator.</p> }
+    </section>
+}
 <section class="owner-review-card"><div class="owner-section-heading"><div><h2>Booking Information</h2></div></div><dl class="owner-detail-grid"><div><dt>Client</dt><dd>@(Model.Booking?.Client?.FullName ?? "Unknown client")</dd></div><div><dt>Package</dt><dd>@(Model.Booking?.PackageName ?? Model.Booking?.Service?.Name ?? "N/A")</dd></div><div><dt>Event Date & Time</dt><dd>@(Model.Booking == null ? "N/A" : $"{Model.Booking.EventDate:MMM dd, yyyy} · {Model.Booking.StartTime:hh:mm tt}")</dd></div></dl><div class="owner-booking-proof-inside"><section class="owner-booking-proof-inline" aria-labelledby="paymentProofHeading">
             <div class="owner-section-heading"><div><h2 id="paymentProofHeading">Payment Proof</h2><a asp-action="ProofHistory" asp-route-id="@Model.Id" class="btn btn-sm btn-outline-secondary">Submission history (@Model.ProofRevisions.Count)</a></div></div>
             <button type="button" class="owner-proof-large js-proof-preview" aria-label="Enlarge payment proof"><img src="@Url.Action("PaymentProof","Payments",new{id=Model.Id})" alt="Protected payment proof" /></button>
@@ -63,7 +83,9 @@
 <section class="owner-action-bar" aria-label="Payment verification actions">
 
         <div class="owner-action-buttons">
-            @if(isOwner && pending){<button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#approvePaymentModal" disabled="@overpayment"><i class="bi bi-check2-circle" aria-hidden="true"></i> Approve</button><button class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#evidencePaymentModal"><i class="bi bi-image" aria-hidden="true"></i> Request New Proof</button>}
+            @if(isOwner && pending){<button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#approvePaymentModal" disabled="@(overpayment || (priorityClaim != null && (!priorityEnabled || priorityClaim.Eligibility != PaymentClaimEligibility.Unresolved || priorityClaim.Allocation != PaymentClaimAllocation.Pending)))"><i class="bi bi-check2-circle" aria-hidden="true"></i> Approve</button><button class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#evidencePaymentModal" disabled="@(priorityClaim != null)"><i class="bi bi-image" aria-hidden="true"></i> Request New Proof</button>}
+            @if(isOwner && pending && priorityEnabled && priorityClaim?.Eligibility == PaymentClaimEligibility.Unresolved && priorityClaim.Allocation == PaymentClaimAllocation.Pending)
+            { <button class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#resolvePriorityInvestigationModal">Resolve investigation</button> }
 
         </div>
     </section>
@@ -77,7 +99,35 @@
     </div>
 </div>
 <partial name="_FinancialProofViewer" />
+@if(isOwner && pending && priorityEnabled && priorityClaim?.Eligibility == PaymentClaimEligibility.Unresolved && priorityClaim.Allocation == PaymentClaimAllocation.Pending)
+{
+<div class="modal fade owner-decision-modal" id="resolvePriorityInvestigationModal" tabindex="-1" aria-labelledby="resolvePriorityInvestigationTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+        <form asp-action="ResolvePriorityInvestigation" method="post" class="js-owner-action-form">
+            @Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id" />
+            <div class="modal-header"><h2 id="resolvePriorityInvestigationTitle" class="modal-title fs-5">Resolve payment investigation</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+            <div class="modal-body">
+                <p>Use only after the investigation is complete and the official GCash history confirms there are no additional funds. If funds were received, leave the claim unresolved for payment review.</p>
+                <label class="form-label" for="investigationClassification">Finding</label>
+                <select class="form-select mb-2" id="investigationClassification" name="classification" required>
+                    <option value="">Choose a finding</option><option value="Invalid">Invalid claim; no additional funds</option><option value="Duplicate">Duplicate transaction; no additional funds</option>
+                </select>
+                <label class="form-label" for="duplicateOfPaymentId">Previously verified payment ID (required for duplicate)</label>
+                <input class="form-control mb-2" id="duplicateOfPaymentId" name="duplicateOfPaymentId" type="number" min="1" />
+                <label class="form-label" for="investigationReference">Confirmed GCash reference (required for duplicate)</label>
+                <input class="form-control mb-2" id="investigationReference" name="confirmedReference" maxlength="100" />
+                <label class="form-label" for="investigationReason">Investigation explanation</label>
+                <textarea class="form-control mb-2" id="investigationReason" name="reason" minlength="10" maxlength="1000" required></textarea>
+                <div class="form-check"><input class="form-check-input" id="investigationHistory" name="officialHistoryReviewed" type="checkbox" value="true" required /><label class="form-check-label" for="investigationHistory">I reviewed the official GCash transaction history.</label></div>
+                <div class="form-check"><input class="form-check-input" id="investigationFunds" name="noAdditionalFundsReceived" type="checkbox" value="true" required /><label class="form-check-label" for="investigationFunds">I confirmed no additional funds were received for this claim.</label></div>
+                <div class="form-check"><input class="form-check-input" id="investigationComplete" name="investigationComplete" type="checkbox" value="true" required /><label class="form-check-label" for="investigationComplete">The investigation is complete and this claim has no eligible independent payment.</label></div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-warning js-owner-submit">Record finding</button></div>
+        </form>
+    </div></div>
+</div>
+}
 @if(isOwner && pending){
-<div class="modal fade owner-decision-modal" id="approvePaymentModal" tabindex="-1" aria-labelledby="approvePaymentModalTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form asp-action="Verify" method="post" class="js-owner-action-form">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id"/><div class="modal-header"><h2 id="approvePaymentModalTitle" class="modal-title fs-5">Approve Payment</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p>Confirm the actual funds received using a trusted payment transaction record. OCR cannot approve a payment.</p><label class="form-label" for="verifiedAmount">Owner-verified amount (₱)</label><input id="verifiedAmount" class="form-control mb-2" name="verifiedAmount" type="number" min="0.01" step="0.01" required value="@Model.Amount.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture)" /><label class="form-label" for="verifiedReference">Owner-confirmed reference (optional)</label><input id="verifiedReference" class="form-control mb-2" name="correctedReference" maxlength="100" value="@Model.TransactionReference" /><label class="form-label" for="amountCorrectionReason">Correction reason (required when changing amount or reference)</label><textarea id="amountCorrectionReason" class="form-control mb-2" name="amountCorrectionReason" maxlength="1000" rows="2"></textarea><div class="form-check"><input class="form-check-input" type="checkbox" value="true" name="duplicateOverrideConfirmed" id="duplicateOverrideConfirmed"/><label class="form-check-label" for="duplicateOverrideConfirmed">I investigated any previously verified duplicate and authorize a justified exception.</label></div><label class="form-label mt-2" for="duplicateOverrideReason">Duplicate exception reason (required for verified duplicates)</label><textarea id="duplicateOverrideReason" class="form-control" name="duplicateOverrideReason" maxlength="500" rows="2"></textarea><div class="owner-confirm-impact"><span>Remaining Balance After Approval</span><strong>₱@afterRemaining.ToString("N2")</strong></div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-success js-owner-submit" data-loading-text="Approving...">Approve Payment</button></div></form></div></div></div>
+<div class="modal fade owner-decision-modal" id="approvePaymentModal" tabindex="-1" aria-labelledby="approvePaymentModalTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form asp-action="Verify" method="post" class="js-owner-action-form">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id"/><div class="modal-header"><h2 id="approvePaymentModalTitle" class="modal-title fs-5">Approve Payment</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p>Confirm the actual funds received using a trusted payment transaction record. OCR cannot approve a payment.</p>@if (priorityClaim != null) { <label class="form-label" for="verifiedTransactionLocal">Verified GCash transaction date and time (Philippine time)</label><input id="verifiedTransactionLocal" name="verifiedTransactionLocal" type="datetime-local" step="1" class="form-control mb-2" required/><div class="form-check"><input class="form-check-input" type="checkbox" value="true" name="officialHistoryConfirmed" id="officialHistoryConfirmed" required/><label class="form-check-label" for="officialHistoryConfirmed">I confirmed the transaction time, reference, amount, recipient and authenticity against the official GCash transaction history.</label></div><div class="form-check"><input class="form-check-input" type="checkbox" value="true" name="originalReceiptConfirmed" id="originalReceiptConfirmed" required/><label class="form-check-label" for="originalReceiptConfirmed">I reviewed the originally submitted receipt and confirmed that it supports this same transaction.</label></div><p>Verification records the payment; the slot remains pending allocation.</p> }<label class="form-label" for="verifiedAmount">Owner-verified amount (₱)</label><input id="verifiedAmount" class="form-control mb-2" name="verifiedAmount" type="number" min="0.01" step="0.01" required value="@Model.Amount.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture)" /><label class="form-label" for="verifiedReference">@(priorityClaim != null ? "Owner-confirmed GCash reference (required)" : "Owner-confirmed reference (optional)")</label><input id="verifiedReference" class="form-control mb-2" name="correctedReference" required="@(priorityClaim != null)" maxlength="100" value="@Model.TransactionReference" /><label class="form-label" for="amountCorrectionReason">Correction reason (required when changing amount or reference)</label><textarea id="amountCorrectionReason" class="form-control mb-2" name="amountCorrectionReason" maxlength="1000" rows="2"></textarea>@if (priorityClaim == null) { <div class="form-check"><input class="form-check-input" type="checkbox" value="true" name="duplicateOverrideConfirmed" id="duplicateOverrideConfirmed"/><label class="form-check-label" for="duplicateOverrideConfirmed">I investigated any previously verified duplicate and authorize a justified exception.</label></div><label class="form-label mt-2" for="duplicateOverrideReason">Duplicate exception reason (required for verified duplicates)</label><textarea id="duplicateOverrideReason" class="form-control" name="duplicateOverrideReason" maxlength="500" rows="2"></textarea> }<div class="owner-confirm-impact"><span>Remaining Balance After Approval</span><strong>₱@afterRemaining.ToString("N2")</strong></div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-success js-owner-submit" data-loading-text="Approving...">Approve Payment</button></div></form></div></div></div>
 <div class="modal fade owner-decision-modal" id="evidencePaymentModal" tabindex="-1" aria-labelledby="evidencePaymentModalTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form asp-action="RequestAdditionalEvidence" method="post" class="js-owner-action-form">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@Model.Id"/><div class="modal-header"><h2 id="evidencePaymentModalTitle" class="modal-title fs-5">Request New Proof</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><label class="form-label" for="evidenceReason">What should the client provide?</label><textarea id="evidenceReason" name="reason" class="form-control" rows="3" placeholder="Example: Please upload a clearer screenshot showing the full reference number."></textarea></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-warning js-owner-submit" data-loading-text="Sending...">Request New Proof</button></div></form></div></div></div>}
 @section Scripts { <script src="~/js/owner-financial.js" asp-append-version="true"></script> }

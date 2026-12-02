@@ -46,6 +46,7 @@
     <link rel="stylesheet" href="~/AriesMagicAppointmentSystem.styles.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/client-core.css" asp-append-version="true" />
 @if (isBookingExperience) { <link rel="stylesheet" href="~/css/booking-concierge.css" asp-append-version="true" /> }
+    <link rel="stylesheet" href="~/css/global-modals.css" asp-append-version="true" />
 </head>
 <body class="client-body @pageClass @(isHome ? "client-home-page" : "client-inner-page")">
     <a class="magic-skip-link" href="#mainContent">Skip to content</a>
@@ -220,6 +221,7 @@
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/js/aries-confirm.js" asp-append-version="true"></script>
     <script src="~/js/magic-client-v2.js" asp-append-version="true"></script>
     <script src="~/js/client-experience.js" asp-append-version="true"></script>
     @if (User.Identity?.IsAuthenticated == true)

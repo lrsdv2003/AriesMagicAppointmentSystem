@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="~/css/aries-final-ui.css" asp-append-version="true" />
 <link rel="stylesheet" href="~/AriesMagicAppointmentSystem.styles.css" asp-append-version="true"/>@* Preserves the Client Hub post-isolation overlays and their precedence. *@
 <link rel="stylesheet" href="~/css/client-hub-overrides.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/global-modals.css" asp-append-version="true" />
 </head>
 <body class="client-body client-inner-page client-booking-page client-concierge client-hub client-@hubController client-@hubController-@hubAction">
 <a class="hub-skip" href="#mainContent">Skip to content</a>
@@ -55,7 +56,7 @@
  </div>
 </header>
 <main id="mainContent" tabindex="-1" class="client-main"><div class="container client-page-wrap hub-content">@RenderBody()</div></main><footer class="hub-footer"><span>&copy; @DateTime.Now.Year Aries d’ Magic Artist</span><a asp-controller="Home" asp-action="Privacy">Privacy</a></footer></div>
-<script src="~/lib/jquery/dist/jquery.min.js"></script><script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script><script src="~/js/app-ui.js" asp-append-version="true"></script><script src="~/js/communication-global.js" asp-append-version="true"></script><script src="~/js/client-hub.js" asp-append-version="true"></script><script src="~/js/client-reference-20261106.js" asp-append-version="true"></script><script src="~/js/client-improvements-20261107.js" asp-append-version="true"></script>
+<script src="~/lib/jquery/dist/jquery.min.js"></script><script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script><script src="~/js/aries-confirm.js" asp-append-version="true"></script><script src="~/js/app-ui.js" asp-append-version="true"></script><script src="~/js/communication-global.js" asp-append-version="true"></script><script src="~/js/client-hub.js" asp-append-version="true"></script><script src="~/js/client-reference-20261106.js" asp-append-version="true"></script><script src="~/js/client-improvements-20261107.js" asp-append-version="true"></script>
 @await RenderSectionAsync("Scripts",required:false)<script src="~/js/client-ultra-20261108.js" asp-append-version="true"></script>
 <script src="~/js/aries-final-ui.js" asp-append-version="true"></script>
 <script src="~/js/aries-booking-poll.js" asp-append-version="true"></script>

@@ -37,7 +37,7 @@ static class PaymentProofStorageRegression
             var settings = new Dictionary<string, string?>();
             if (basePath is not null) settings["PrivateStorage:RootPath"] = basePath;
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-            return new(db, environment, null!, null!, null!, null!, null!, configuration, null!)
+            return new(db, environment, null!, null!, null!, null!, null!, configuration, null!, null!, null!)
             {
                 ControllerContext = new() { HttpContext = new DefaultHttpContext {
                     User = new ClaimsPrincipal(new ClaimsIdentity([

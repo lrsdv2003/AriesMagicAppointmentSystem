@@ -1,5 +1,5 @@
 // Aries canonical CSS build. No third-party dependencies; Node >=24.
-// npm run css:build: regenerate the 13 existing browser-served bundles.
+// npm run css:build: regenerate the browser-served bundles.
 // npm run css:check: verify all generated bundles are up to date, without writes.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,8 +52,8 @@ if (actualModules.length !== usedModules.size || actualModules.some(x => !usedMo
 const allBundles = Object.entries(config.bundles);
 const expected = allBundles.map(([name]) => name).sort();
 const actual = fs.readdirSync(outDir).filter(x => x.endsWith('.css')).sort();
-if (expected.length !== 13 || JSON.stringify(expected) !== JSON.stringify(actual)) {
-  throw new Error('Unexpected deployed bundle set; need exactly 13: ' + JSON.stringify(actual));
+if (expected.length !== 15 || JSON.stringify(expected) !== JSON.stringify(actual)) {
+  throw new Error('Unexpected deployed bundle set; need exactly 15: ' + JSON.stringify(actual));
 }
 let renderedSources = 0;
 let modified = 0;
@@ -74,7 +74,7 @@ for (const [name, recipe] of allBundles) {
   const dest = path.join(outDir, name);
   const existing = fs.readFileSync(dest, 'utf8');
   // Git on Windows can check out these bundles with CRLF even when the
-  // canonical recipe uses LF. EOL-only differences must not stale all 13 bundles.
+  // canonical recipe uses LF. EOL-only differences must not stale all generated bundles.
   const normalizeEol = s => s.replace(/\r\n/g, '\n');
   if (normalizeEol(existing) === normalizeEol(generated)) continue;
   stale++;
@@ -92,7 +92,7 @@ for (const [name, recipe] of allBundles) {
   modified++;
   console.log('GENERATED ' + name + ' (' + Buffer.byteLength(generated, 'utf8') + ' bytes)');
 }
-if (renderedSources !== 82 || sourceSections.size !== 43) {
+if (renderedSources !== 84 || sourceSections.size !== 45) {
   throw new Error('Unexpected source section count: ' + sourceSections.size + ' / ' + renderedSources);
 }
 if (stale && checking) {
