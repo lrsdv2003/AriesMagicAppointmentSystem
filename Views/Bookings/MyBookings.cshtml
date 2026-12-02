@@ -10,7 +10,7 @@
  var paymentDeadlines=ViewBag.PaymentDeadlines as Dictionary<int,DateTime>??new();
 }
 <header class="hub-heading">
- <a asp-action="CreateStepOne" class="cn-button cn-primary"><i class="bi bi-calendar-plus" aria-hidden="true"></i> Plan an event</a>
+ <a asp-action="CreateStepOne" class="cn-button cn-primary"><i class="bi bi-calendar-plus" aria-hidden="true"></i> Book an Event</a>
 </header>
 @if(TempData["Success"] is string success){<div class="cn-success" role="status"><strong>Booking update:</strong> @success</div>}
 @if(TempData["Error"] is string error){<div class="cn-error-summary" role="alert">@error</div>}

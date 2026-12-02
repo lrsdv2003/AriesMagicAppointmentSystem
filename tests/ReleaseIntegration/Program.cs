@@ -41,6 +41,13 @@ internal static class ReleaseIntegrationRunner
         var token = await GetToken(client, "/Account/Login");
         using var response = await Post(client, "/Account/Login", token, ("Email", role.ToLowerInvariant()+"@example.test"), ("Password",password));
         Check(response.StatusCode == HttpStatusCode.Redirect && response.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(x => x.Contains(".AspNetCore.Identity.Application=")), role + " real Identity login issues cookie");
+        var landing = role switch
+        {
+            "Owner" => "/Dashboard/Owner",
+            "Staff" => "/Dashboard/Staff",
+            _ => "/Bookings/MyBookings"
+        };
+        Check(response.Headers.Location?.OriginalString == landing, role + " login opens " + landing);
         return client;
     }
     static async Task Main(string[] args)
@@ -150,6 +157,24 @@ internal static class ReleaseIntegrationRunner
             using var otherClient=await Login(factory,"OtherClient",otherPassword);
             foreach(var pair in new[]{(client,"/Bookings/MyBookings"),(staff,"/Dashboard/Staff"),(owner,"/Dashboard/Owner")})
                 Check((await pair.Item1.GetAsync(pair.Item2)).StatusCode==HttpStatusCode.OK,"Real cookie opens "+pair.Item2);
+            const string legacyClientDashboard = "/Bookings/Dashboard";
+            using (var legacy = await client.GetAsync(legacyClientDashboard))
+                Check(legacy.StatusCode == HttpStatusCode.Redirect && legacy.Headers.Location?.OriginalString == "/Bookings/MyBookings",
+                    "Authenticated Client bookmark redirects to My Bookings");
+            foreach (var internalUser in new[] { staff, owner })
+            {
+                using var forbidden = await internalUser.GetAsync(legacyClientDashboard);
+                Check(forbidden.StatusCode == HttpStatusCode.Redirect && forbidden.Headers.Location?.OriginalString.Contains("/Account/AccessDenied") == true,
+                    "Internal role is denied the legacy Client route");
+            }
+            using (var guest = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }))
+            using (var challenge = await guest.GetAsync(legacyClientDashboard))
+                Check(challenge.StatusCode == HttpStatusCode.Redirect && challenge.Headers.Location?.OriginalString.Contains("/Account/Login") == true,
+                    "Legacy Client bookmark challenges anonymous requests");
+            var myBookingsHtml = await client.GetStringAsync("/Bookings/MyBookings");
+            Check(myBookingsHtml.Contains("href=\"/Bookings/CreateStepOne\"") && myBookingsHtml.Contains("Book an Event")
+                && !myBookingsHtml.Contains(legacyClientDashboard) && !myBookingsHtml.Contains("client-dashboard.js"),
+                "My Bookings offers booking creation and omits retired dashboard dependencies");
             var clientToken=await GetToken(client,"/Account/Login");
             var staffToken=await GetToken(staff,"/Dashboard/Staff");
             var ownerToken=await GetToken(owner,"/Dashboard/Owner");

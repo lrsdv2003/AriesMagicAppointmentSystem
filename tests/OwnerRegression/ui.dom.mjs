@@ -230,11 +230,11 @@ for(const [name,text] of [['Login-recovery-sent','If an account with that email 
  const locked=fixture('Account-VerifyEmail-locked');check(locked.window.document.querySelector('#Code').matches(':disabled')&&locked.window.document.querySelector('#verifyOtpButton').disabled,'Locked verification controls enabled');locked.window.close();
 }
 console.log('PASS authentication form contracts, progressive controls, state feedback, password guidance and error associations');
-for(const name of ['Bookings-ClientDashboard','Bookings-MyBookings','Bookings-ClientDetails','Payments-MyUploads','Profile-Index','Notifications-Index-Client','Communications-Index-Client','Feedback-Index','Feedback-Create','Feedback-Details']){
+for(const name of ['Bookings-MyBookings','Bookings-ClientDetails','Payments-MyUploads','Profile-Index','Notifications-Index-Client','Communications-Index-Client','Feedback-Index','Feedback-Create','Feedback-Details']){
  const dom=fixture(name),d=dom.window.document;
  check(d.body.classList.contains('client-hub'),name+' lacks Client-only hub shell');
  check(!d.querySelector('.client-navbar-wrap,.cx-account-nav,.client-footer'),name+' duplicates marketing/account navigation');
- const destinations = ['/Bookings/Dashboard', '/Bookings/MyBookings', '/Payments/MyUploads',
+ const destinations = ['/Bookings/MyBookings', '/Payments/MyUploads',
      '/RescheduleRequests/MyRequests', '/Payments/MyRefundRequests'];
  for (const navigation of ['.hub-sidebar .hub-navigation', '#hubFallback .hub-navigation']) {
      const links = [...d.querySelectorAll(navigation + ' a')].map(link => link.getAttribute('href'));
@@ -320,7 +320,7 @@ for(const role of ['Staff','Owner']){
  check(d.querySelector('.ui-menu-toggle').getAttribute('aria-expanded')==='false',role+': drawer collapsed state');
  dom.window.close();
 }
-for(const name of ['Home-Index-Guest','Account-Login','Bookings-ClientDashboard','Bookings-Create']){
+for(const name of ['Home-Index-Guest','Account-Login','Bookings-Create']){
  const dom=fixture(name),d=dom.window.document;
  check(!d.body.classList.contains('midnight-workspace')&&!d.querySelector('link[href*="/css/internal-core.css"]'),name+': internal theme does not leak into approved Client UI');
  dom.window.close();

@@ -52,7 +52,7 @@ static class AuthBrowserFixture
                 var path=context.Request.Path.Value??"/";
                 var publicPath=path=="/"||path=="/favicon.ico"||path.StartsWith("/Home/")||path.StartsWith("/css/")||path.StartsWith("/js/")||path.StartsWith("/lib/")||path.StartsWith("/fonts/")||path.StartsWith("/images/client/")||path.EndsWith(".styles.css");
                 var accountPath=path.StartsWith("/Account/");
-                var dashboard=context.Request.Method=="GET"&&path is "/Bookings/Dashboard" or "/Bookings/ClientDashboard" or "/Bookings/MyBookings" or "/Communications/UnreadCount";
+                var dashboard=context.Request.Method=="GET"&&path is "/Bookings/Dashboard" or "/Bookings/MyBookings" or "/Communications/UnreadCount";
                 if(!(accountPath||publicPath||dashboard)||context.Request.Method!="GET"&&context.Request.Method!="HEAD"&&!(accountPath&&context.Request.Method=="POST")){context.Response.StatusCode=405;return;}
                 var scenario=context.Request.Headers["X-Aries-UI-Scenario"].FirstOrDefault()??"manual";
                 if(!Regex.IsMatch(scenario,"^[A-Za-z0-9-]{1,64}$")){context.Response.StatusCode=400;return;}
