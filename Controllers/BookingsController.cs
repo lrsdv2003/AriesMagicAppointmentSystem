@@ -14,7 +14,7 @@ namespace AriesMagicAppointmentSystem.Controllers
 {
     public class BookingsController : Controller
     {
-        private const string CurrentTermsVersion = "2026-11-08-v3";
+        public const string CurrentTermsVersion = "2026-12-03-v4";
         private readonly ApplicationDbContext _context;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly IHistoryService _historyService;

@@ -26,7 +26,20 @@
 <button type="button" class="btn btn-outline-secondary dropdown-toggle" id="historyFilterToggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="bi bi-funnel" aria-hidden="true"></i> Filters</button>
 <div class="@menuClass" aria-labelledby="historyFilterToggle">
 <div><label class="@fieldLabelClass" for="historyPackage">Package</label><select class="@selectClass" id="historyPackage" name="ServiceId"><option value="">All packages</option>@foreach(var service in Model.AvailableServices) { <option value="@service.Id" selected="@(f.ServiceId==service.Id)">@service.Name</option> }</select></div>
-<input type="hidden" name="BookingStatus" value="Completed" />
+<div><label class="@fieldLabelClass" for="historyStatus">Booking status</label><select class="@selectClass" id="historyStatus" name="BookingStatus">
+<option value="">All terminal statuses</option>
+@foreach (var status in BookingStatus.Terminal)
+{
+    <option value="@status" selected="@(f.BookingStatus == status)">@status</option>
+}
+</select></div>
+<div><label class="@fieldLabelClass" for="historyEventType">Event type</label><select class="@selectClass" id="historyEventType" name="EventType">
+<option value="">All event types</option>
+@foreach (var eventType in Model.AvailableEventTypes)
+{
+    <option value="@eventType" selected="@(f.EventType == eventType)">@eventType</option>
+}
+</select></div>
 <div><label class="@fieldLabelClass" for="historyDate">Event date</label><select class="@selectClass" id="historyDate" name="DateRange"><option value="">Any time</option><option value="Today" selected="@(f.DateRange=="Today")">Today</option><option value="ThisWeek" selected="@(f.DateRange=="ThisWeek")">This week</option><option value="ThisMonth" selected="@(f.DateRange=="ThisMonth")">This month</option><option value="Year" selected="@(f.DateRange=="Year")">Selected year</option></select></div>
 <div><label class="@fieldLabelClass" for="historyYear">Year (with selected year)</label><input class="@(isOwner ? "form-control mb-3" : "form-control")" id="historyYear" name="Year" type="number" min="1900" max="9999" value="@(f.Year??DateTime.Today.Year)" /></div>
 @if (isOwner) {
@@ -47,7 +60,6 @@
 <input type="hidden" name="PageSize" value="@f.PageSize" />
 @if(f.CompletedDateFrom.HasValue) { <input type="hidden" name="CompletedDateFrom" value="@f.CompletedDateFrom.Value.ToString("yyyy-MM-dd")" /> }
 @if(f.CompletedDateTo.HasValue) { <input type="hidden" name="CompletedDateTo" value="@f.CompletedDateTo.Value.ToString("yyyy-MM-dd")" /> }
-@if(!string.IsNullOrEmpty(f.EventType)) { <input type="hidden" name="EventType" value="@f.EventType" /> }
 @if(isOwner && !string.IsNullOrEmpty(f.RefundStatus)) { <input type="hidden" name="RefundStatus" value="@f.RefundStatus" /> }
 <button type="submit" class="visually-hidden">Search history</button>
 <a asp-action="Index" asp-all-route-data="@AriesMagicAppointmentSystem.ViewModels.HistoryPresentation.Routes(f)"

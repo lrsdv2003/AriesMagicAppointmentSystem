@@ -1,0 +1,20 @@
+@if (User.Identity?.IsAuthenticated == true)
+{
+    <div class="modal fade" id="logoutConfirmModal" tabindex="-1" aria-labelledby="logoutConfirmModalLabel"
+         aria-describedby="logoutConfirmDescription" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content logout-modal">
+                <div class="modal-header">
+                    <h2 class="modal-title fs-5" id="logoutConfirmModalLabel">Sign Out Confirmation</h2>
+                </div>
+                <p class="modal-body mb-0" id="logoutConfirmDescription">Are you sure you want to sign out of your account? You will need to sign in again to access your workspace.</p>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <form asp-controller="Account" asp-action="Logout" method="post">
+                        <button type="submit" class="btn btn-primary">Yes, Sign Out</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+}

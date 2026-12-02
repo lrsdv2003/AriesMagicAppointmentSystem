@@ -84,3 +84,39 @@
     }
   };
 })();
+
+// Use the existing Bootstrap modal and keep keyboard focus on a visible account control.
+(() => {
+    const modal = document.getElementById('logoutConfirmModal');
+    if (!modal) return;
+    let trigger;
+    modal.addEventListener('show.bs.modal', event => { trigger = event.relatedTarget; });
+    modal.addEventListener('shown.bs.modal', () => modal.querySelector('[data-bs-dismiss]').focus());
+    modal.addEventListener('hidden.bs.modal', () => {
+        if (!trigger) return;
+        if (!trigger.getClientRects().length) {
+            const toggle = trigger.closest('.dropdown')?.querySelector('[data-bs-toggle="dropdown"]');
+            if (toggle && window.bootstrap?.Dropdown) window.bootstrap.Dropdown.getOrCreateInstance(toggle).show();
+            if (!trigger.getClientRects().length) {
+                toggle?.focus();
+                return;
+            }
+        }
+        trigger.focus();
+    });
+    const form = modal.querySelector('form');
+    const submit = form.querySelector('button[type="submit"]');
+    let submitting = false;
+    form.addEventListener('submit', event => {
+        if (submitting) {
+            event.preventDefault();
+            return;
+        }
+        submitting = true;
+        submit.disabled = true;
+    });
+    window.addEventListener('pageshow', () => {
+        submitting = false;
+        submit.disabled = false;
+    });
+})();

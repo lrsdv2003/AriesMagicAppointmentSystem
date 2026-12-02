@@ -12,7 +12,7 @@ namespace AriesMagicAppointmentSystem.Services
     /// they are exercised consistently across History and Details pages.
     ///
     /// No new tables are introduced. History is simply the existing Booking table filtered
-    /// to Completed bookings, with BookingTimeline supplying the read-only audit trail.
+    /// to terminal bookings, with BookingTimeline supplying the read-only audit trail.
     /// </summary>
     public class HistoryService : IHistoryService
     {
@@ -182,8 +182,6 @@ namespace AriesMagicAppointmentSystem.Services
 
         public async Task<HistoryIndexViewModel> GetHistoryAsync(HistoryFilterViewModel filters)
         {
-            await ArchiveDueBookingsAsync();
-
             var query = BuildFilteredQuery(filters);
             query = ApplySort(query, filters.SortBy);
 
@@ -209,8 +207,7 @@ namespace AriesMagicAppointmentSystem.Services
                 TotalCount = totalCount,
                 TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize),
                 AvailableServices = await _context.Services.OrderBy(s => s.Name).ToListAsync(),
-                AvailableEventTypes = await _context.Bookings
-                    .Where(b => b.Status == BookingStatus.Completed)
+                AvailableEventTypes = await TerminalBookings()
                     .Select(b => b.EventType)
                     .Distinct()
                     .OrderBy(e => e)
@@ -222,15 +219,13 @@ namespace AriesMagicAppointmentSystem.Services
 
         public async Task<HistoryDetailsViewModel?> GetDetailsAsync(int bookingId)
         {
-            await ArchiveDueBookingsAsync();
-
-            var booking = await _context.Bookings
+            var booking = await TerminalBookings()
+                .AsSplitQuery()
                 .Include(b => b.Client)
                 .Include(b => b.Service)
                 .Include(b => b.Payments)
-                .Include(b => b.RescheduleRequests)
                 .Include(b => b.TimelineEvents)
-                .FirstOrDefaultAsync(b => b.Id == bookingId && b.Status == BookingStatus.Completed);
+                .FirstOrDefaultAsync(b => b.Id == bookingId);
 
             if (booking == null)
             {
@@ -242,7 +237,7 @@ namespace AriesMagicAppointmentSystem.Services
                 .OrderByDescending(r => r.RequestedAt)
                 .FirstOrDefaultAsync();
 
-            var (amountPaid, remainingBalance, paymentStatus) = CalculatePaymentSummary(booking);
+            var (_, _, paymentStatus) = CalculatePaymentSummary(booking);
 
             var finance = await _financialService.GetSummaryAsync(bookingId);
 
@@ -266,7 +261,8 @@ namespace AriesMagicAppointmentSystem.Services
                 PaymentStatus = paymentStatus,
                 Refund = refund,
                 RefundStatus = refund?.Status ?? "None",
-                CompletedAt = completedEntry?.CreatedAt ?? archivedEntry?.CreatedAt,
+                CompletedAt = completedEntry?.CreatedAt,
+                ArchivedAt = booking.ArchivedAt ?? archivedEntry?.CreatedAt,
                 Timeline = booking.TimelineEvents
                     .OrderBy(t => t.CreatedAt)
                     .Select(t => new HistoryTimelineItemViewModel
@@ -292,8 +288,8 @@ namespace AriesMagicAppointmentSystem.Services
             var todaysEvents = await _context.Bookings
                 .CountAsync(b => b.Status == BookingStatus.Confirmed && b.EventDate.Date == today);
 
-            var historyCount = await _context.Bookings
-                .CountAsync(b => b.Status == BookingStatus.Completed);
+            var historyCount = await TerminalBookings().CountAsync();
+            var lifetimeEvents = await _context.Bookings.CountAsync(b => b.Status == BookingStatus.Completed);
 
             // "Completed this month/year" is measured against the event date, i.e. events that
             // actually happened in that period (not when the archive flag was flipped).
@@ -314,7 +310,7 @@ namespace AriesMagicAppointmentSystem.Services
                 HistoryCount = historyCount,
                 CompletedThisMonth = completedThisMonth,
                 CompletedThisYear = completedThisYear,
-                LifetimeEvents = historyCount,
+                LifetimeEvents = lifetimeEvents,
                 LifetimeRevenue = lifetimeRevenue
             };
         }
@@ -323,14 +319,15 @@ namespace AriesMagicAppointmentSystem.Services
         // Internal helpers
         // ---------------------------------------------------------------------
 
+        private IQueryable<Booking> TerminalBookings() => _context.Bookings.AsNoTracking()
+            .Where(booking => BookingStatus.Terminal.Contains(booking.Status));
+
         private IQueryable<Booking> BuildFilteredQuery(HistoryFilterViewModel filters)
         {
-            var query = _context.Bookings
+            IQueryable<Booking> query = TerminalBookings()
                 .Include(b => b.Client)
                 .Include(b => b.Service)
-                .Include(b => b.Payments)
-                .Where(b => b.Status == BookingStatus.Completed)
-                .AsQueryable();
+                .Include(b => b.Payments);
 
             if (!string.IsNullOrWhiteSpace(filters.BookingStatus)) query = query.Where(b => b.Status == filters.BookingStatus);
 
@@ -377,14 +374,14 @@ namespace AriesMagicAppointmentSystem.Services
             {
                 var from = filters.CompletedDateFrom.Value.Date;
                 query = query.Where(b => b.TimelineEvents.Any(t =>
-                    t.EventType == TimelineEventType.BookingArchived && t.CreatedAt >= from));
+                    t.EventType == TimelineEventType.BookingCompleted && t.CreatedAt >= from));
             }
 
             if (filters.CompletedDateTo.HasValue)
             {
                 var to = filters.CompletedDateTo.Value.Date.AddDays(1);
                 query = query.Where(b => b.TimelineEvents.Any(t =>
-                    t.EventType == TimelineEventType.BookingArchived && t.CreatedAt < to));
+                    t.EventType == TimelineEventType.BookingCompleted && t.CreatedAt < to));
             }
 
             if (filters.ServiceId.HasValue)
@@ -459,8 +456,8 @@ namespace AriesMagicAppointmentSystem.Services
                 .Select(g => new { BookingId = g.Key, Status = g.OrderByDescending(r => r.RequestedAt).First().Status })
                 .ToDictionaryAsync(x => x.BookingId, x => x.Status);
 
-            var archivedAtByBooking = await _context.BookingTimelines
-                .Where(t => bookingIds.Contains(t.BookingId) && t.EventType == TimelineEventType.BookingArchived)
+            var completedAtByBooking = await _context.BookingTimelines
+                .Where(t => bookingIds.Contains(t.BookingId) && t.EventType == TimelineEventType.BookingCompleted)
                 .GroupBy(t => t.BookingId)
                 .Select(g => new { BookingId = g.Key, CreatedAt = g.Max(t => t.CreatedAt) })
                 .ToDictionaryAsync(x => x.BookingId, x => x.CreatedAt);
@@ -491,7 +488,7 @@ namespace AriesMagicAppointmentSystem.Services
                     RemainingBalance = remainingBalance,
                     PaymentStatus = paymentStatus,
                     RefundStatus = refundStatusByBooking.TryGetValue(booking.Id, out var refundStatus) ? refundStatus : "None",
-                    CompletedAt = archivedAtByBooking.TryGetValue(booking.Id, out var archivedAt) ? archivedAt : null
+                    CompletedAt = completedAtByBooking.TryGetValue(booking.Id, out var completedAt) ? completedAt : null
                 });
             }
 

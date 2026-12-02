@@ -254,7 +254,7 @@ try{
   await sleep(400);
   assert.equal(routedRequests.length-searchBefore,1,'History debounced search made duplicate requests');
   assert.equal(await evaluate("document.querySelector('.staff-data-table-empty strong')?.textContent.trim()"),
-    'No matching records','History empty state not injected after AJAX search');
+    'No matching records found.','History empty state not injected after AJAX search');
   assert.equal(await evaluate("document.querySelector('.aries-five-total')?.textContent.trim()"),
     '0 matching records','History footer not updated after AJAX search');
   checks++;console.log('PASS History debounced search updates contextual empty state and footer');

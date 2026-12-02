@@ -205,6 +205,9 @@ body.client-hub .cn-event-head{align-items:flex-start;gap:10px;flex-wrap:wrap}
 body.client-hub .cn-event-head h2{font-size:clamp(21px,2vw,27px);line-height:1.3}
 body.client-hub .cn-facts{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px!important;margin:12px 0!important}
 body.client-hub .cn-facts>div{min-width:0;padding:12px 13px;background:#103850;border:1px solid #365d79;border-radius:8px}
+body.client-hub .client-booking-details .cn-facts{row-gap:0!important}
+body.client-hub .client-booking-details .cn-facts>div{padding:8px 0;background:transparent;border:0;border-bottom:1px solid var(--ci-line);border-radius:0}
+body.client-hub .client-booking-details .client-detail-wide{grid-column:1/-1}
 body.client-hub .cn-facts dt,body.client-hub .client-details-record dt{font-size:11px;font-weight:700;color:#b9d3e6}
 body.client-hub .cn-facts dd,body.client-hub .client-details-record dd{margin:5px 0 0;overflow-wrap:anywhere;font-size:13px;line-height:1.5;color:#f2f8ff}
 body.client-hub .cn-details-section{border-top:1px solid #395d77;margin-top:18px;padding-top:17px;background:transparent}

@@ -13,10 +13,7 @@
 }
 <div class="unified-profile" data-unified-profile data-role="@Model.Role">
     <header class="up-header">
-        <form asp-controller="Account" asp-action="Logout" method="post">
-            @Html.AntiForgeryToken()
-            <button class="up-btn up-btn-outline" type="submit"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Sign Out</button>
-        </form>
+        <button type="button" class="up-btn up-btn-outline" data-bs-toggle="modal" data-bs-target="#logoutConfirmModal"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Sign Out</button>
     </header>
     @if (!string.IsNullOrWhiteSpace(successMessage))
     {

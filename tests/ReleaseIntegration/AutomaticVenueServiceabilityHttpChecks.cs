@@ -22,7 +22,7 @@ internal static class AutomaticVenueServiceabilityHttpChecks
             ("EventDate", date), ("StartTime", "10:00"), ("PaxCount", "25"),
             ("ContactPerson", "Isolated Client"), ("ContactNumber", "09123456789"),
             ("ServiceId", serviceId.ToString(CultureInfo.InvariantCulture)),
-            ("AcceptTerms", "true"), ("AcceptedTermsVersion", "2026-11-08-v3"),
+            ("AcceptTerms", "true"), ("AcceptedTermsVersion", "2026-12-03-v4"),
             ("CustomerConfirmedLocation", "true"), ("VenueSelectionMethod", "Search"),
             // Browser-supplied financial values must never affect server decisions.
             ("FinalPrice", "0.01"), ("TravelFee", "-99999")

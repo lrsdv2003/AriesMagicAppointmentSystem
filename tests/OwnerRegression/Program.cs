@@ -134,11 +134,12 @@ try
     await OwnerTransferRegression.RunAsync(db,Check);
     await OwnerBusinessActivityRegression.RunAsync(db,Check);
     await OwnerArchivesRegression.RunAsync(db,Check);
+    // Dashboard fixtures deliberately occupy overnight slots. Check same-day availability
+    // before inserting them, including when the runner and Manila are on different dates.
+    if (!args.Contains("--owner-round1")) await ClientRegression.RunAsync(db, Check);
     var dashboards = await DashboardRegression.RunAsync(db, Check);
     await ProfileRegression.RunAsync(db, Check);
     await HistoryRegression.RunAsync(db, Check);
-    // Targeted Owner Round 1 verification avoids legacy Client flow assertions until separately reconciled.
-    if (!args.Contains("--owner-round1")) await ClientRegression.RunAsync(db, Check);
     await CatalogInclusionRegression.RunAsync(db, Check);
     await SecurityRegression.RunAsync(db, Check);
     await SecurityHttpRegression.RunAsync(db, Check);
