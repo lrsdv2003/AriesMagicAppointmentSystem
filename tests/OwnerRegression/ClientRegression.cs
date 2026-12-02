@@ -38,9 +38,8 @@ static class ClientRegression
         check(await controller.Details(mine.Id) is ViewResult {ViewName:"ClientDetails"},"Client opens their own dedicated booking details");
         var listing=(ViewResult)await controller.MyBookings();
         check(((IEnumerable<Booking>)listing.Model!).All(b=>b.ApplicationUserId=="client-ui-mine"),"Client list excludes other accounts");
-        var dashboard = (ViewResult)await controller.Dashboard();
-        check(dashboard.ViewName == "ClientDashboard" && ((IEnumerable<Booking>)dashboard.Model!).Select(b => b.Id).SequenceEqual(new[] { mine.Id }),
-            "Dashboard renders only the authenticated client's active bookings");
+        check(controller.Dashboard() is RedirectToActionResult { ActionName: nameof(BookingsController.MyBookings) },
+            "Legacy Client dashboard redirects to My Bookings");
         var home=new HomeController(db);
         var catalog=(ViewResult)await home.Packages();
         check(!((IEnumerable<Service>)catalog.Model!).Any(s=>s.IsArchived),"Public catalog excludes archived packages");

@@ -14,7 +14,7 @@ try{
  const axe=async label=>{await p.addScriptTag({path:process.env.AXE_CORE_PATH});const violations=await p.evaluate(async()=>(await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})));scans.push({label,violations});check(!violations.length,'Accessibility '+label);};
  await go('/Account/Login');await field('Email',s.Email);await field('Password',s.Password);await Promise.all([p.waitForNavigation({waitUntil:'networkidle0'}),p.click('form[action="/Account/Login"] button[type=submit]')]);
  for(const width of [320,375,390,430,768,1024,1440]){
-  await p.setViewport({width,height:width<768?932:1000,isMobile:width<768,hasTouch:width<768});await go('/Bookings/Dashboard');
+  await p.setViewport({width,height:width<768?932:1000,isMobile:width<768,hasTouch:width<768});await go('/Bookings/MyBookings');
   check(await p.$eval('body',x=>getComputedStyle(x).backgroundColor==='rgb(3, 22, 43)'),'Midnight page token '+width);
   check(await p.$eval('.hub-navigation',x=>x.querySelectorAll('.hub-nav-group').length===3&&x.querySelectorAll('a').length===9&&new Set([...x.querySelectorAll('a')].map(a=>a.pathname)).size===9),'Unique grouped routes '+width);
   if(width<992){

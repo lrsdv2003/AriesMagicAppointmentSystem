@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 const root=path.resolve('wwwroot'),fixtures=path.join(process.env.TEMP,'AriesOwnerSnapshots');
-const aliases={'/':'Home-Index-Guest','/Home/Index':'Home-Index-Guest','/Bookings/Dashboard':'Bookings-ClientDashboard','/Bookings/Details':'Bookings-ClientDetails','/Bookings/CreateStepOne':'Bookings-Create','/Notifications/Index':'Notifications-Index-Client','/Communications/Index':'Communications-Index-Client'};
+const aliases={'/':'Home-Index-Guest','/Home/Index':'Home-Index-Guest','/Bookings/Dashboard':'Bookings-MyBookings','/Bookings/Details':'Bookings-ClientDetails','/Bookings/CreateStepOne':'Bookings-Create','/Notifications/Index':'Notifications-Index-Client','/Communications/Index':'Communications-Index-Client'};
 const types={'.css':'text/css','.js':'application/javascript','.svg':'image/svg+xml','.png':'image/png','.jpeg':'image/jpeg','.jpg':'image/jpeg','.woff':'font/woff','.woff2':'font/woff2'};
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');

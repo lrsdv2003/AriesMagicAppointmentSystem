@@ -18,7 +18,7 @@ try {
  await p.goto(s.BaseUrl+'/Bookings/CreateStepOne',{waitUntil:'networkidle0'});
  check(await p.$$eval('.cn-header a',xs=>xs.length===2),'Focused header has brand and one exit');
  await p.focus('.cn-header .client-brand');await p.keyboard.press('Tab');
- check(await p.$eval('.cn-exit',x=>document.activeElement===x&&new URL(x.href).pathname==='/Bookings/Dashboard'),'Keyboard reaches unobtrusive dashboard exit');
+ check(await p.$eval('.cn-exit',x=>document.activeElement===x&&new URL(x.href).pathname==='/Bookings/MyBookings'),'Keyboard reaches unobtrusive My Bookings exit');
  await field('EventDate',s.AvailableDate);
  await p.focus('#PartyVenue');await p.keyboard.type('Synthetic venue');await p.keyboard.press('Enter');
  await p.waitForSelector('#venueResults button');await p.focus('#venueResults button');await p.keyboard.press('Enter');

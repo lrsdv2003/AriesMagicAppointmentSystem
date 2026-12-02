@@ -965,28 +965,8 @@ namespace AriesMagicAppointmentSystem.Controllers
         }
 
         [Authorize(Roles = "Client")]
-        public async Task<IActionResult> Dashboard()
-        {
-            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (string.IsNullOrEmpty(userId)) return Forbid();
-
-            await HttpContext.RequestServices.GetRequiredService<IBookingExpirationService>().ExpireOverdueBookingsAsync();
-            var now = FeedbackPolicy.BusinessNow;
-            var bookings = await _context.Bookings.AsNoTracking()
-                .Include(b => b.RescheduleRequests)
-                .Where(b => b.ApplicationUserId == userId && b.EndTime > now &&
-                    (b.Status == BookingStatus.Pending || b.Status == BookingStatus.AwaitingDownpayment ||
-                     b.Status == BookingStatus.AwaitingVerification || b.Status == BookingStatus.Confirmed))
-                .OrderBy(b => b.StartTime).ThenBy(b => b.Id).ToListAsync();
-
-            ViewBag.DashboardPackages = await _context.Services.AsNoTracking().Where(s => !s.IsArchived)
-                .OrderBy(s => s.Name).Select(s => new SelectListItem(s.Name, s.Id.ToString())).ToListAsync();
-            if (bookings.Count == 0) return View("ClientDashboard", bookings);
-
-            ViewBag.UnavailableBookingIds = await GetUnavailableBookingIdsAsync(bookings);
-            ViewBag.FinancialSummaries = await _financialService.GetSummariesAsync(bookings.Select(b => b.Id));
-            return View("ClientDashboard", bookings);
-        }
+        [HttpGet]
+        public IActionResult Dashboard() => RedirectToAction(nameof(MyBookings));
 
         [Authorize(Roles = "Client")]
         public async Task<IActionResult> MyBookings()

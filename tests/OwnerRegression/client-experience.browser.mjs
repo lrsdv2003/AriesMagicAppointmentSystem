@@ -22,7 +22,7 @@ const go=async name=>{current=name;await page.goto('http://owner.test/fixture/'+
 let checks=0;
 const accessibility=[];
 try {
- const pages=(process.env.CLIENT_PAGES||'Home-Index,Home-Index-Guest,Home-Packages,Home-Package,Home-Privacy,Account-Login,Account-Register,Account-ForgotPassword,Account-ResetPassword,Account-VerifyEmail,Account-EmailVerified,Account-AccessDenied,Bookings-ClientDashboard,Bookings-ClientDashboard-empty,Bookings-MyBookings,Bookings-MyBookings-empty,Bookings-ClientDetails,Bookings-Create,Payments-Upload,Payments-MyUploads,Payments-RequestRefund,Payments-MyRefundRequests,RescheduleRequests-Create,RescheduleRequests-MyRequests,Profile-Index,Notifications-Index-Client,Communications-Index-Client,Communications-Index-Client-empty,Communications-Index-Client-inbox').split(',');
+ const pages=(process.env.CLIENT_PAGES||'Home-Index,Home-Index-Guest,Home-Packages,Home-Package,Home-Privacy,Account-Login,Account-Register,Account-ForgotPassword,Account-ResetPassword,Account-VerifyEmail,Account-EmailVerified,Account-AccessDenied,Bookings-MyBookings,Bookings-MyBookings-empty,Bookings-ClientDetails,Bookings-Create,Payments-Upload,Payments-MyUploads,Payments-RequestRefund,Payments-MyRefundRequests,RescheduleRequests-Create,RescheduleRequests-MyRequests,Profile-Index,Notifications-Index-Client,Communications-Index-Client,Communications-Index-Client-empty,Communications-Index-Client-inbox').split(',');
  for(const width of [1440,768,390]) {
   await page.setViewport({width,height:960});
   for(const name of pages) {
