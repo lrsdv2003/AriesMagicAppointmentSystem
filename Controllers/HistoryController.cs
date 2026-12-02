@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace AriesMagicAppointmentSystem.Controllers
 {
     /// <summary>
-    /// Read-only history of completed bookings. Owner and Staff can browse and search
+    /// Read-only history of terminal bookings. Owner and Staff can browse and search
     /// the same records. Dedicated History print and export routes are retired. Nobody can edit a
     /// historical record through this controller - there is intentionally no Edit/Delete action.
     /// </summary>
@@ -14,12 +14,10 @@ namespace AriesMagicAppointmentSystem.Controllers
     public class HistoryController : Controller
     {
         private readonly IHistoryService _historyService;
-        private readonly ITrashHistoryService? _archives;
 
-        public HistoryController(IHistoryService historyService, ITrashHistoryService? archives = null)
+        public HistoryController(IHistoryService historyService)
         {
             _historyService = historyService;
-            _archives = archives;
         }
 
         public async Task<IActionResult> Index(HistoryFilterViewModel filters)
@@ -29,8 +27,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 filters.PaymentStatus = null;
                 filters.RefundStatus = null;
                 if (filters.SortBy is "HighestRevenue" or "LowestRevenue") filters.SortBy = "Newest";
-            if (User.IsInRole("Staff") && !User.IsInRole("Owner") && filters.SortBy == "ClientName")
-                filters.SortBy = "Newest";
+                if (filters.SortBy == "ClientName") filters.SortBy = "Newest";
             }
             var model = await _historyService.GetHistoryAsync(filters);
             return View(model);
@@ -42,12 +39,6 @@ namespace AriesMagicAppointmentSystem.Controllers
 
             if (model == null)
             {
-                // Preserve existing authorized deep links without listing unsuccessful
-                // bookings as completed History or granting Staff archive administration.
-                if (_archives != null && await _archives.GetDetailsAsync(id) != null)
-                    return User.IsInRole("Owner")
-                        ? RedirectToAction("Details", "TrashHistory", new { id })
-                        : RedirectToAction("Details", "Bookings", new { id });
                 return NotFound();
             }
 

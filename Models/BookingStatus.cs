@@ -10,6 +10,8 @@ namespace AriesMagicAppointmentSystem.Models
         public const string Declined = "Declined";
         public const string Cancelled = "Cancelled";
         public const string Expired = "Expired";
+        public static IReadOnlyList<string> Terminal { get; } = Array.AsReadOnly(new[] { Completed, Cancelled, Expired, Declined });
+
         public const string PaymentSubmitted = "Payment Submitted";
     }
 }

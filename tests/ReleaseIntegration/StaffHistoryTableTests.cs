@@ -168,7 +168,7 @@ internal static class StaffHistoryTableTests
             foreach(var n in new[]{0,1,2,3,4,5,6,10})
             {
                 for(var i=0;i<bookings.Count;i++)
-                    bookings[i].Status=i<n?BookingStatus.Completed:BookingStatus.Declined;
+                    bookings[i].Status=i<n?BookingStatus.Completed:BookingStatus.Pending;
                 await db.SaveChangesAsync();
                 if(n==0)
                 {
@@ -177,7 +177,7 @@ internal static class StaffHistoryTableTests
                         var ownerHtml=await ownerEmpty.Content.ReadAsStringAsync();
                         var content=OwnerTable(ownerHtml);
                         Check(content.Contains("No booking history",StringComparison.Ordinal)
-                              && content.Contains("No historical booking records are available.",StringComparison.Ordinal),
+                              && !content.Contains("No matching records",StringComparison.Ordinal),
                               "Owner zero-record History shows the intended default in-table empty state");
                         await Save("owner-history-0",ownerHtml);
                     }
@@ -185,8 +185,8 @@ internal static class StaffHistoryTableTests
                         await Save("owner-payment-0",await owner.GetStringAsync("/Payments/PendingVerification"));
                     using(var baseline=await owner.GetAsync("/History/Index?BookingStatus=Completed"))
                         Check(OwnerTable(await baseline.Content.ReadAsStringAsync())
-                              .Contains("No booking history",StringComparison.Ordinal),
-                              "Mandatory Completed filter alone is not treated as user-applied filtering");
+                              .Contains("No matching records",StringComparison.Ordinal),
+                              "Explicit Completed filter uses the filtered empty state");
                     using(var filtered=await owner.GetAsync("/History/Index?Search=no-match-in-history&BookingStatus=Completed"))
                         Check(OwnerTable(await filtered.Content.ReadAsStringAsync())
                               .Contains("No matching records",StringComparison.Ordinal),
@@ -217,7 +217,6 @@ internal static class StaffHistoryTableTests
                     $"icon-only accessible Refresh link for Staff at {n}");
                 if(n==0)
                     Check(table.Contains("No booking history",StringComparison.Ordinal)
-                        && table.Contains("No historical booking records are available.",StringComparison.Ordinal)
                         && !table.Contains("No matching records",StringComparison.Ordinal),
                         "true empty state is distinct from no matches");
                 else
@@ -246,7 +245,7 @@ internal static class StaffHistoryTableTests
             foreach(var n in new[]{6,10})
             {
                 for(var i=0;i<bookings.Count;i++)
-                    bookings[i].Status=i<n?BookingStatus.Completed:BookingStatus.Declined;
+                    bookings[i].Status=i<n?BookingStatus.Completed:BookingStatus.Pending;
                 await db.SaveChangesAsync();
                 using var page2=await staff.GetAsync("/History/Index?Page=2&SortBy=Oldest");
                 var html=await page2.Content.ReadAsStringAsync();
@@ -324,11 +323,11 @@ internal static class StaffHistoryTableTests
                 var workspace=Regex.Match(html,@"<main\b[^>]*>.*?</main>",RegexOptions.Singleline);
                 Check(workspace.Success
                     && !workspace.Value.Contains("href=\"/TrashHistory",StringComparison.Ordinal)
-                    && html.Contains("href=\"/TrashHistory",StringComparison.Ordinal)
+                    && !html.Contains("href=\"/TrashHistory",StringComparison.Ordinal)
                     && !html.Contains("Completed events appear here.",StringComparison.Ordinal)
                     && !html.Contains("id=\"historyExport\"",StringComparison.Ordinal)
                     && !html.Contains("asp-action=\"Export",StringComparison.Ordinal),
-                    "History omits the Archives control and retired export while the sidebar Archives link remains");
+                    "History omits Archives navigation and retired exports");
                 await Save("owner-history-10",html);
             }
             using(var ownerPage2=await owner.GetAsync("/History/Index?Page=2&SortBy=Oldest"))

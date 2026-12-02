@@ -33,7 +33,7 @@
     termsText?.addEventListener('scroll',updateTermsScrollGate,{passive:true});
     consent.addEventListener('change',()=>{agree.disabled=consent.disabled||!consent.checked;});
     terms.querySelectorAll('[data-close-terms]').forEach(b=>b.addEventListener('click',()=>terms.close()));
-    terms.addEventListener('click',e=>{if(e.target===terms){const r=terms.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)terms.close();}});
+    terms.addEventListener('cancel', event => event.preventDefault());
     terms.addEventListener('close',()=>{
       document.body.style.overflow=previousOverflow||'';
       if(!termsAccepted)$('submitBooking')?.focus();

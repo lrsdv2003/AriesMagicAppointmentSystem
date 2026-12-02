@@ -23,7 +23,7 @@ static class ThreeRoleRetirementTests
   using var ownerHttp=await Login(owner.Email!,password);
   var staff=await users.FindByEmailAsync("staff@example.test")??throw new Exception("Staff fixture unavailable");
   var package=new Service{Name="Retirement HTTP package",Price=10000,DurationInHours=3,Inclusions=[new(){Name="Synthetic approved inclusion",DeductionAmount=0,IsRemovable=false}]};db.Services.Add(package);await db.SaveChangesAsync();
-  foreach(var route in new[]{"/Personnel","/Services","/Services/Create","/Services/Edit/"+package.Id,"/Calendar/Settings","/TrashHistory","/SystemActivity","/Dashboard/Owner"}){
+  foreach(var route in new[]{"/Personnel","/Services","/Services/Create","/Services/Edit/"+package.Id,"/Calendar/Settings","/History","/SystemActivity","/Dashboard/Owner"}){
    using var response=await ownerHttp.GetAsync(route);var html=await response.Content.ReadAsStringAsync();check(response.StatusCode==HttpStatusCode.OK&&!html.Contains("/Dashboard/Admin")&&!html.Contains("value=\"Admin\""),"Owner migrated HTTP page and retired navigation: "+route.Split('?')[0]);
   }
   foreach(var route in new[]{"/Dashboard/Admin","/UserManagement","/UserManagement/Details/anything","/Personnel/EditStaff/"+staff.Id}){using var response=await ownerHttp.GetAsync(route);check(response.StatusCode==HttpStatusCode.NotFound,"Retired route absent: "+route);}

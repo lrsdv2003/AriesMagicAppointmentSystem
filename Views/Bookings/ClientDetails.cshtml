@@ -20,7 +20,7 @@
     var travelPending = Model.TravelFeeStatus is VenueLocationPolicy.PendingReview or VenueLocationPolicy.AwaitingCustomerAcceptance;
     var canPay = VenueLocationPolicy.CanOpenPayment(Model.TravelFeeStatus) && !scheduleUnavailable && finance != null && finance.RemainingBalance > 0 && !finance.HasPendingVerification && !finance.HasAdditionalEvidenceRequired && new[] { BookingStatus.AwaitingDownpayment, BookingStatus.Confirmed, BookingStatus.Completed }.Contains(Model.Status);
 }
-<div class="cn-page">
+<div class="cn-page client-booking-details">
 <header class="cn-page-heading"><div><h1>BK-@Model.CreatedAt.Year-@Model.Id.ToString("D3")</h1></div><a asp-action="MyBookings" class="cn-text-link">All bookings</a></header>
 @if(TempData["Error"] is string changeError){<div class="cn-notice" role="alert">@changeError</div>}
 @if(TempData["Success"] is string changeSuccess){<div class="cn-notice" role="status">@changeSuccess</div>}
@@ -65,7 +65,7 @@
 }
 <div class="cn-detail-layout">
 <section class="cn-event"><div class="cn-event-head"><div><span class="cn-reference">Your experience</span><h2>@Model.PackageName</h2></div><partial name="_StatusBadge" model="@(scheduleUnavailable ? "Schedule unavailable" : ClientBookingPresentation.Status(Model.Status))"/></div>
-<dl class="cn-facts"><div><dt>Event date</dt><dd>@Model.EventDate.ToString("dddd, MMMM d, yyyy")</dd></div><div><dt>Time</dt><dd>@Model.StartTime.ToString("h:mm tt")–@Model.EndTime.ToString("h:mm tt") @if(Model.EndTime.Date!=Model.StartTime.Date){<span>(@Model.EndTime.ToString("MMM d"))</span>}</dd></div><div><dt>Venue</dt><dd>@Model.PartyVenue</dd></div></dl>
+<dl class="cn-facts"><div><dt>Event date</dt><dd>@Model.EventDate.ToString("dddd, MMMM d, yyyy")</dd></div><div><dt>Time</dt><dd>@Model.StartTime.ToString("h:mm tt")–@Model.EndTime.ToString("h:mm tt") @if(Model.EndTime.Date!=Model.StartTime.Date){<span>(@Model.EndTime.ToString("MMM d"))</span>}</dd></div><div class="client-detail-wide"><dt>Venue</dt><dd>@Model.PartyVenue</dd></div></dl>
 @if (Model.VenueVerificationStatus == null && VenueLocationPolicy.CanOpenPayment(Model.TravelFeeStatus)
     && (Model.Status is BookingStatus.Pending or BookingStatus.AwaitingDownpayment or BookingStatus.AwaitingVerification or BookingStatus.Confirmed))
 {

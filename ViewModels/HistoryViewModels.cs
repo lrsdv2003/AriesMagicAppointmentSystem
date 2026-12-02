@@ -102,6 +102,8 @@ namespace AriesMagicAppointmentSystem.ViewModels
 
         public DateTime? CompletedAt { get; set; }
 
+        public DateTime? ArchivedAt { get; set; }
+
         public List<HistoryTimelineItemViewModel> Timeline { get; set; } = new();
     }
 }

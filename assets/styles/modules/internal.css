@@ -440,7 +440,7 @@ body.internal-ui.midnight-workspace .dash-facts :is(dt,small){color:var(--app-mu
 body.internal-ui.midnight-workspace .ui-timeline li{border-color:var(--app-border)}
 body.internal-ui.midnight-workspace [hidden]{display:none!important}
 /* Legacy subcomponents identified by rendered-page surface/contrast review. */
-body.internal-ui.midnight-workspace :is(.staff-booking-stat,.staff-detail-list>div,.staff-detail-span-2,.staff-note-block,.staff-calendar-month-row,.staff-package-facts>div,.owner-summary-row>div,.owner-performance-row>div,.owner-impact-highlight,.owner-assessment-card,.owner-action-bar,.owner-success-state,.reschedule-detail-schedule,.reschedule-client-reason,.reschedule-detail-section h3>i,.comm-message-history,.account-avatar){background:var(--workspace-elevated)!important;color:var(--app-text)!important;border-color:var(--app-border)!important}
+body.internal-ui.midnight-workspace :is(.staff-booking-stat,.staff-detail-list:not(.staff-unified-section-stack .staff-detail-list)>div,.staff-note-block,.staff-calendar-month-row,.staff-package-facts>div,.owner-summary-row>div,.owner-performance-row>div,.owner-impact-highlight,.owner-assessment-card,.owner-action-bar,.owner-success-state,.reschedule-detail-schedule,.reschedule-client-reason,.reschedule-detail-section h3>i,.comm-message-history,.account-avatar){background:var(--workspace-elevated)!important;color:var(--app-text)!important;border-color:var(--app-border)!important}
 body.internal-ui.midnight-workspace :is(.booking-venue-status,.venue-awareness-serviceable){background:var(--app-success-soft)!important;color:var(--app-success)!important;border-color:#579886!important}
 body.internal-ui.midnight-workspace :is(.owner-proof-large,.package-legend-filter,.staff-calendar-panel .fc-col-header-cell){background:var(--workspace-surface)!important;color:var(--app-text)!important;border-color:var(--app-border)!important}
 body.internal-ui.midnight-workspace .am-filter-chips :is(a,button){background:var(--workspace-surface)!important;color:var(--app-muted)!important;border-color:#5e7a94!important}
@@ -463,6 +463,8 @@ body.internal-ui.midnight-workspace .dashboard-content span:not([class]){color:v
 body.internal-ui.midnight-workspace .owner-empty-inline{color:var(--app-muted)!important}
 body.internal-ui.midnight-workspace .comm-page .comm-avatar{background:#27455f!important;color:#e6eff7!important}
 body.internal-ui.midnight-workspace .comm-page .comm-conversation-item.active{background:#173c57!important;color:#e6eff7!important}
+body.internal-ui.midnight-workspace .staff-unified-section-stack .staff-detail-list>div:not(.alert){min-width:0;padding:8px 0;border:0;border-bottom:1px solid var(--app-border);border-radius:0;background:transparent;overflow-wrap:anywhere}
+body.internal-ui.midnight-workspace .staff-unified-section-stack .staff-detail-list strong{white-space:normal;line-height:1.5;overflow-wrap:anywhere}
 body.internal-ui.midnight-workspace .logout-modal .modal-footer{display:grid!important;grid-template-columns:1fr 1fr;align-items:stretch;gap:12px}
 body.internal-ui.midnight-workspace .logout-modal .modal-footer :is(form,.btn){width:100%;margin:0!important}
 body.internal-ui.midnight-workspace :is(.staff-booking-code,.staff-booking-table strong,.staff-reschedule-table strong,.staff-date-stack strong,.staff-venue-cell strong,.reschedule-schedule strong,.staff-upcoming-card-head>strong){color:var(--app-text)!important}

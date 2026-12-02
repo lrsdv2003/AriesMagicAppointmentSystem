@@ -68,8 +68,8 @@
                 <div><span>Travel fee status</span><strong>@(Model.TravelFeeStatus ?? "Existing quote")</strong></div>
                 <div><span>Customer pin</span><strong>@(Model.VenueLatitude.HasValue && Model.VenueLongitude.HasValue ? $"{Model.VenueLatitude.Value:F5}, {Model.VenueLongitude.Value:F5}" : "Not provided")</strong></div>
                 @if(!string.IsNullOrWhiteSpace(Model.VenueDirections)){<div class="staff-detail-span-2"><span>Landmark / directions</span><strong>@Model.VenueDirections</strong></div>}
-                @if(Model.TravelFeeStatus == VenueLocationPolicy.PendingReview){<div class="staff-detail-span-2"><strong>Travel fee pending. Do not approve payment or treat the current estimate as final.</strong></div>}
-                @if(Model.TravelFeeStatus == VenueLocationPolicy.AwaitingCustomerAcceptance){<div class="staff-detail-span-2"><strong>Staff quote sent. Await the customer's acceptance before approving payment.</strong></div>}
+                @if(Model.TravelFeeStatus == VenueLocationPolicy.PendingReview){<div class="staff-detail-span-2 alert alert-warning" role="status"><strong>Travel fee pending. Do not approve payment or treat the current estimate as final.</strong></div>}
+                @if(Model.TravelFeeStatus == VenueLocationPolicy.AwaitingCustomerAcceptance){<div class="staff-detail-span-2 alert alert-warning" role="status"><strong>Staff quote sent. Await the customer's acceptance before approving payment.</strong></div>}
             </div>
             @if((User.IsInRole("Staff") || User.IsInRole("Owner")) && Model.VenueVerificationStatus == null
                 && VenueLocationPolicy.CanOpenPayment(Model.TravelFeeStatus) && (Model.Status is BookingStatus.Pending or BookingStatus.AwaitingDownpayment

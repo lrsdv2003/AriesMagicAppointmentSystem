@@ -25,11 +25,11 @@ static class OwnerUiRound2HttpChecks
         var returned=await Html(owner,"/Payments/RefundRequests?filter=Refunded&q="+Uri.EscapeDataString(code));
         check(returned.Contains(code) && returned.Contains("COMPLETED") && returned.Contains("aries-five-pager"),"Completed refund remains visible after cancellation through actual Owner queue");
         var history=await Html(owner,"/History?Search="+Uri.EscapeDataString(code));
-        check(!history.Contains("aria-label=\"View Details for "+code+"\""),"Real completed History does not list cancelled booking");
-        using(var legacy=await owner.GetAsync("/History/Details/"+bookingId))
-            check(legacy.StatusCode==HttpStatusCode.Redirect && legacy.Headers.Location!.OriginalString.Contains("/TrashHistory/Details/"+bookingId),"Owner old History detail link redirects to authorized archive");
-        var archived=await Html(owner,"/TrashHistory/Details/"+bookingId);
-        check(archived.Contains("Booking details and transactions") && archived.Contains("Related refund requests"),"Archive detail preserves paths to transactions and refunds");
+        check(history.Contains("aria-label=\"View Details for "+code+"\""),"Unified History lists the cancelled booking");
+        using(var legacy=await owner.GetAsync("/TrashHistory/Details/"+bookingId))
+            check(legacy.StatusCode==HttpStatusCode.Redirect && legacy.Headers.Location!.OriginalString.Contains("/History/Details/"+bookingId),"Owner legacy archive redirects to unified booking detail");
+        var historyDetails=await Html(owner,"/History/Details/"+bookingId);
+        check(historyDetails.Contains("Payment Summary") && historyDetails.Contains("Latest refund"),"Unified Owner detail preserves payment and refund information");
         foreach(var denied in new[]{staff,client}) foreach(var route in new[]{"/Payments/PendingVerification?page=2","/Payments/RefundRequests?page=2","/Calendar/Settings","/TrashHistory"})
         {
             using var response=await denied.GetAsync(route);

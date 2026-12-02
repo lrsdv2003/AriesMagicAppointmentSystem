@@ -265,7 +265,7 @@ internal static class ReleaseIntegrationRunner
             var date=DateTime.Today.AddDays(40).ToString("yyyy-MM-dd");
             (string,string)[] bookingFields=[("EventType","Company Events"),("Motif","Blue"),("PartyTheme","Corporate"),("EventDate",date),("StartTime","09:00:00"),
                 ("PartyVenue","Fixture venue"),("PaxCount","25"),("ContactPerson","Fixture Client"),("ContactNumber","09123456789"),("ServiceId",package.Id.ToString()),
-                ("AcceptTerms","true"),("AcceptedTermsVersion","2026-11-08-v3"),("FinalPrice","0.01"),("TravelFee","-99999"),("VenueLatitude","14.58125"),("VenueLongitude","121.1258"),("VenueSelectionMethod","Search"),("CustomerConfirmedLocation","true")];
+                ("AcceptTerms","true"),("AcceptedTermsVersion","2026-12-03-v4"),("FinalPrice","0.01"),("TravelFee","-99999"),("VenueLatitude","14.58125"),("VenueLongitude","121.1258"),("VenueSelectionMethod","Search"),("CustomerConfirmedLocation","true")];
             using(var response=await Post(client,"/Bookings/SubmitBooking",clientToken,bookingFields)) Check(response.StatusCode==HttpStatusCode.Redirect,"Client booking submitted over authenticated HTTP");
             var booking=await db.Bookings.AsNoTracking().SingleAsync();
             Check(booking.FinalPrice==10000 && booking.TravelFee==0 && booking.VenueLatitude==14.58125

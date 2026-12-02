@@ -1,11 +1,28 @@
 @model AriesMagicAppointmentSystem.ViewModels.HistoryDetailsViewModel
 @using AriesMagicAppointmentSystem.ViewModels
+@using AriesMagicAppointmentSystem.Models
 @{
     Layout = "_DashboardLayout";
     ViewData["Title"] = Model.BookingCode;
     var booking = Model.Booking;
     var financial = User.IsInRole("Owner");
     var events = Model.Timeline.Where(t=>HistoryPresentation.ShowEvent(t.EventType,financial)).OrderBy(t=>t.CreatedAt).ToList();
+    var terminalEventType = booking.Status switch
+    {
+        BookingStatus.Completed => TimelineEventType.BookingCompleted,
+        BookingStatus.Cancelled => TimelineEventType.BookingCancelled,
+        BookingStatus.Expired => TimelineEventType.BookingExpired,
+        BookingStatus.Declined => TimelineEventType.BookingDeclined,
+        _ => null
+    };
+    var terminalEvent = events.LastOrDefault(item => item.EventType == terminalEventType);
+    var terminalDate = terminalEvent?.CreatedAt;
+    if (booking.Status == BookingStatus.Cancelled && booking.CancelledAtUtc is DateTime cancelledUtc)
+        terminalDate = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(cancelledUtc, DateTimeKind.Utc),
+            AriesMagicAppointmentSystem.Services.FeedbackPolicy.BusinessZone);
+    var reason = booking.Status == BookingStatus.Cancelled && !string.IsNullOrWhiteSpace(booking.CancellationReason)
+        ? booking.CancellationReason : booking.TrashNotes;
+    string Date(DateTime? value) => value?.ToString("MMM d, yyyy h:mm tt") ?? "Not recorded";
     string Text(string? value) => string.IsNullOrWhiteSpace(value) ? "Not recorded" : value;
 }
 @if(!financial) {
@@ -27,6 +44,11 @@
                 <div><dt>Event Date</dt><dd>@booking.EventDate.ToString("MMM d, yyyy")</dd></div>
                 <div class="staff-final-span-2"><dt>Schedule</dt><dd>@booking.StartTime.ToString("hh:mm tt") &ndash; @booking.EndTime.ToString("hh:mm tt")</dd></div>
                 <div class="staff-final-span-2"><dt>Venue</dt><dd>@Text(booking.PartyVenue)</dd></div>
+                <div><dt>@booking.Status</dt><dd>@Date(terminalDate)</dd></div>
+                <div><dt>Archived</dt><dd>@Date(Model.ArchivedAt)</dd></div>
+                @if(booking.Status != BookingStatus.Completed) {
+                    <div class="staff-final-span-2"><dt>Recorded reason</dt><dd>@Text(reason)</dd></div>
+                }
             </dl>
         </section>
         <aside class="ui-panel staff-final-history-timeline" aria-labelledby="staffFinalHistoryTimeline">
@@ -58,7 +80,11 @@
 <div><dt>Schedule</dt><dd>@booking.StartTime.ToString("h:mm tt") &ndash; @booking.EndTime.ToString("h:mm tt")</dd></div>
 <div class="ui-wide"><dt>Venue</dt><dd>@Text(booking.PartyVenue)</dd></div>
 <div><dt>Guests</dt><dd>@booking.PaxCount</dd></div>
-@if(booking.Status=="Completed") { <div><dt>Completed</dt><dd>@(Model.CompletedAt?.ToString("MMM d, yyyy h:mm tt")??"Not recorded")</dd></div> }
+<div><dt>@booking.Status</dt><dd>@Date(terminalDate)</dd></div>
+<div><dt>Archived</dt><dd>@Date(Model.ArchivedAt)</dd></div>
+@if(booking.Status != BookingStatus.Completed) {
+    <div class="ui-wide"><dt>Recorded reason</dt><dd>@Text(reason)</dd></div>
+}
 </dl></section>
 @if(financial) {
 <section class="ui-panel" aria-labelledby="historyFinanceHeading"><h2 id="historyFinanceHeading">Payment Summary</h2>

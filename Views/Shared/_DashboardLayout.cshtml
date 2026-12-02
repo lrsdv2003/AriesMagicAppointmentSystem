@@ -35,8 +35,7 @@
             ("Overview", "History", "History", "Index", "bi-clock-history") });
         navigation.AddRange(new[] {
             ("Management", "Personnel accounts", "Personnel", "Index", "bi-people"),
-            ("Oversight", "Business activity", "SystemActivity", "Index", "bi-activity"),
-            ("Oversight", "Archives", "TrashHistory", "Index", "bi-archive") });
+            ("Oversight", "Business activity", "SystemActivity", "Index", "bi-activity") });
     }
     navigation = navigation.DistinctBy(n => (n.Controller, n.Action)).ToList();
     // Staff access these pages in the persistent header, as in the Client workspace.
@@ -118,13 +117,7 @@
         </section>
     </main>
 </div>
-<div class="modal fade" id="logoutConfirmModal" tabindex="-1" aria-labelledby="logoutConfirmModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered"><div class="modal-content logout-modal">
-        <div class="modal-header"><h2 class="modal-title" id="logoutConfirmModalLabel">Sign out of your workspace?</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
-        <div class="modal-body">Your saved work will be here when you return.</div>
-        <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Stay signed in</button><form asp-controller="Account" asp-action="Logout" method="post">@Html.AntiForgeryToken()<button type="submit" class="btn btn-primary">Sign out</button></form></div>
-    </div></div>
-</div>
+<partial name="_LogoutConfirmation" />
 <script src="~/lib/jquery/dist/jquery.min.js"></script>
 <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
 <script src="~/js/aries-confirm.js" asp-append-version="true"></script>

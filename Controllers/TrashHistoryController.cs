@@ -1,34 +1,18 @@
-using AriesMagicAppointmentSystem.Services;
-using AriesMagicAppointmentSystem.ViewModels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-namespace AriesMagicAppointmentSystem.Controllers
+namespace AriesMagicAppointmentSystem.Controllers;
+
+[Authorize(Roles = "Owner")]
+public class TrashHistoryController : Controller
 {
-    [Authorize(Roles = "Owner")]
-    public class TrashHistoryController : Controller
-    {
-        private readonly ITrashHistoryService _trashHistoryService;
+    [HttpGet]
+    public IActionResult Index() => RedirectToAction("Index", "History", Request.Query
+        .Where(item => item.Key is "Search" or "PaymentStatus" or "SortBy" or "Page")
+        .ToDictionary(item => item.Key, item => item.Key == "SortBy" &&
+            string.Equals(item.Value.ToString(), "oldest", StringComparison.OrdinalIgnoreCase)
+            ? "Oldest" : item.Value.ToString()));
 
-        public TrashHistoryController(ITrashHistoryService trashHistoryService)
-        {
-            _trashHistoryService = trashHistoryService;
-        }
-
-        public async Task<IActionResult> Index(TrashHistoryFilterViewModel filters)
-        {
-            var model = await _trashHistoryService.GetTrashHistoryAsync(filters);
-            return View(model);
-        }
-
-        public async Task<IActionResult> Details(int id)
-        {
-            var model = await _trashHistoryService.GetDetailsAsync(id);
-            if (model == null)
-            {
-                return NotFound();
-            }
-            return View(model);
-        }
-    }
+    [HttpGet]
+    public IActionResult Details(int id) => RedirectToAction("Details", "History", new { id });
 }

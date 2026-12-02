@@ -105,6 +105,15 @@ console.log('PASS chat duplicate-send prevention, draft preservation and failure
  const event=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(event);
  check(event.defaultPrevented,'Wizard accepted unchecked terms');
  check(dialog.open&&d.getElementById('AcceptTerms').value==='false','Terms modal did not require explicit agreement');
+ dialog.dispatchEvent(new w.MouseEvent('click',{bubbles:true,clientX:-20,clientY:-20}));
+ check(dialog.open&&d.getElementById('AcceptTerms').value==='false','Outside click neither dismisses terms nor records consent');
+ const escape=new w.Event('cancel',{cancelable:true});
+ dialog.dispatchEvent(escape);
+ check(escape.defaultPrevented&&dialog.open,'Terms can only be dismissed with an explicit control');
+ dialog.querySelector('.cn-actions [data-close-terms]').click();
+ check(!dialog.open&&d.getElementById('AcceptTerms').value==='false','Explicit cancel closes terms without accepting');
+ d.getElementById('clientBookingWizard').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+ check(dialog.open&&d.getElementById('confirmBookingTerms').disabled,'Reopening terms requires fresh consent');
  const consent=d.getElementById('termsModalConsent');consent.checked=true;consent.dispatchEvent(new w.Event('change'));d.getElementById('confirmBookingTerms').click();
  const send=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(send);const immediate=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(immediate);check(immediate.defaultPrevented,'Same-tick duplicate booking submit accepted');await tick();
  check(d.getElementById('clientBookingWizard').getAttribute('aria-busy')==='true','Booking submit has no real busy state');
@@ -249,7 +258,7 @@ for(const name of ['Bookings-MyBookings','Bookings-ClientDetails','Payments-MyUp
      checks++;
  }
  check(d.querySelector('#hubFallback summary')&&d.querySelector('#hubDrawer[data-diagnostics]')===null,name+' loses no-script navigation or exposes diagnostics');
- check(d.querySelector('.hub-account-dropdown form[action="/Account/Logout"][method=post] input[name=__RequestVerificationToken]'),name+' loses protected logout');
+ check(d.querySelector('#logoutConfirmModal form[action="/Account/Logout"][method=post] input[name=__RequestVerificationToken]'),name+' loses protected logout');
  dom.window.close();
 }
 {
@@ -283,11 +292,42 @@ console.log('PASS Client hub navigation, original form contracts, role fields, p
  check(d.querySelector('#fullBookingTerms')?.tagName==='DIALOG'&&d.querySelector('#termsModalConsent')?.type==='checkbox','Complete terms require deliberate modal consent');
  check(d.querySelector('#bookingTermsText').textContent.length>500,'Full booking terms are present');
  check(d.querySelector('#AcceptTerms')?.type==='hidden'&&d.querySelector('#AcceptTerms').value==='false'&&!d.querySelector('#termsModalConsent').checked,'Consent is false until the customer explicitly agrees');
- check(d.querySelector('[name=AcceptedTermsVersion]').value==='2026-11-08-v3','Current approved terms version preserved');
+ check(d.querySelector('[name=AcceptedTermsVersion]').value==='2026-12-03-v4','Current approved terms version preserved');
+ check(!/feedback and media|media permission/i.test(d.querySelector('#bookingTermsText').textContent),'Booking terms omit independent feedback and media consent');
  check(!d.querySelector('.cn-package img'),'No photograph assigned to unverified package inclusions');
  dom.window.close();
 }
 console.log('PASS Midnight Concierge agreement and grouped navigation contracts');
+
+for(const name of ['Bookings-MyBookings','Dashboard-Staff','Dashboard-Owner']){
+ const dom=fixture(name),d=dom.window.document,w=dom.window;
+ const modal=d.querySelector('#logoutConfirmModal');
+ const trigger=d.querySelector('[data-bs-target="#logoutConfirmModal"]');
+ const forms=d.querySelectorAll('form[action="/Account/Logout"]');
+ check(modal && trigger?.type==='button' && forms.length===1 && modal.contains(forms[0]),
+       name+': every logout activation reaches the single confirmation form');
+ const submit=forms[0].querySelector('button[type=submit]');
+ const cancel=modal.querySelector('[data-bs-dismiss=modal]');
+ check(d.getElementById(modal.getAttribute('aria-labelledby')).textContent==='Sign Out Confirmation'
+       && d.getElementById(modal.getAttribute('aria-describedby'))
+       && cancel.textContent==='Cancel' && submit.textContent==='Yes, Sign Out',
+       name+': confirmation has accessible description and explicit actions');
+ run(dom,'aries-confirm.js');
+ trigger.getClientRects=()=>[{width:1}];
+ modal.dispatchEvent(new w.CustomEvent('show.bs.modal'));
+ const shown=new w.Event('shown.bs.modal');
+ modal.dispatchEvent(shown);
+ check(d.activeElement===cancel && !submit.disabled,name+': confirmation initially focuses Cancel');
+ const opening=new w.Event('show.bs.modal');
+ Object.defineProperty(opening,'relatedTarget',{value:trigger});
+ modal.dispatchEvent(opening);
+ modal.dispatchEvent(new w.Event('hidden.bs.modal'));
+ check(d.activeElement===trigger && !submit.disabled,name+': cancel restores focus without submitting');
+ check(forms[0].dispatchEvent(new w.Event('submit',{cancelable:true})) && submit.disabled
+       && !forms[0].dispatchEvent(new w.Event('submit',{cancelable:true})),
+       name+': the first protected POST is allowed and duplicate submission is blocked');
+ dom.window.close();
+}
 
 for(const role of ['Staff','Owner']){
  const dom=fixture('Dashboard-'+role),d=dom.window.document,w=dom.window;
@@ -300,9 +340,9 @@ for(const role of ['Staff','Owner']){
      role + ': accessible brand, workspace and current page identity');
  check(!d.querySelector('.dashboard-topbar input[type=search]'),role+': no unsupported global search');
  const nav=[...d.querySelectorAll('.sidebar-nav a')].map(a=>a.getAttribute('href'));
- for(const controller of role==='Staff'?['Bookings','Calendar','Services','RescheduleRequests','History']:['Payments','Calendar','Reports','Services','History','Personnel','SystemActivity','TrashHistory'])
+ for(const controller of role==='Staff'?['Bookings','Calendar','Services','RescheduleRequests','History']:['Payments','Calendar','Reports','Services','History','Personnel','SystemActivity'])
   check(nav.some(h=>h.startsWith('/'+controller)),role+': preserves '+controller+' navigation');
- for(const controller of role==='Staff'?['Payments','Reports','UserManagement','SystemActivity','Personnel','TrashHistory']:['UserManagement'])
+ for(const controller of role==='Staff'?['Payments','Reports','UserManagement','SystemActivity','Personnel','TrashHistory']:['UserManagement','TrashHistory'])
   check(!nav.some(h=>h.startsWith('/'+controller)),role+': excludes unauthorized '+controller+' navigation');
  const dashboardForms = [...d.querySelectorAll('main form[method=post], .role-workspace form[method=post]')];
  if (role === 'Staff') check(dashboardForms.length === 0, 'Staff dashboard actions remain navigation only');

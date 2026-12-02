@@ -106,10 +106,7 @@
                                     <li><a class="dropdown-item" asp-controller="Notifications" asp-action="Index"><i class="bi bi-bell" aria-hidden="true"></i> Notifications</a></li>
                                     <li><hr class="dropdown-divider" /></li>
                                     <li>
-                                        <form asp-controller="Account" asp-action="Logout" method="post">
-                                            @Html.AntiForgeryToken()
-                                            <button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Logout</button>
-                                        </form>
+                                        <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#logoutConfirmModal"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Logout</button>
                                     </li>
                                 </ul>
                             </div>
@@ -124,10 +121,7 @@
                         {
                             var dashboardAction = User.IsInRole("Owner") ? "Owner" : "Staff";
                             <a asp-controller="Dashboard" asp-action="@dashboardAction" class="btn magic-primary-cta">Go to Dashboard</a>
-                            <form asp-controller="Account" asp-action="Logout" method="post" class="d-inline">
-                                @Html.AntiForgeryToken()
-                                <button type="submit" class="magic-text-btn">Logout</button>
-                            </form>
+                            <button type="button" class="magic-text-btn" data-bs-toggle="modal" data-bs-target="#logoutConfirmModal">Logout</button>
                         }
                         else
                         {
@@ -220,6 +214,7 @@
     }
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <partial name="_LogoutConfirmation" />
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/aries-confirm.js" asp-append-version="true"></script>
     <script src="~/js/magic-client-v2.js" asp-append-version="true"></script>

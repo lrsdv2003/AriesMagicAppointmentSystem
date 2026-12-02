@@ -36,11 +36,11 @@ static class HistoryRegression
         await db.SaveChangesAsync();
         var filters=new HistoryFilterViewModel {ServiceId=package.Id};
         var listing=await history.GetHistoryAsync(filters);
-        check(listing.TotalCount==1 && listing.Bookings.All(b=>b.BookingStatus==BookingStatus.Completed),"History includes only genuinely Completed booking states");
+        check(listing.TotalCount==4 && listing.Bookings.Select(b=>b.Id).Order().SequenceEqual(new[]{complete.Id,cancel.Id,decline.Id,expired.Id}.Order()),"Unified History includes each terminal booking exactly once");
         var archives=new TrashHistoryService(db);
         var archived=await archives.GetTrashHistoryAsync(new(){Search="History Fixture"});
         check(archived.Bookings.Select(b=>b.Id).Order().SequenceEqual(new[]{cancel.Id,decline.Id,expired.Id}.Order()),"Archives contain Cancelled, Declined and Expired without hiding unstamped records");
-        check(!listing.Bookings.Select(b=>b.Id).Intersect(archived.Bookings.Select(b=>b.Id)).Any(),"History and Archives do not overlap");
+        check(archived.Bookings.All(row=>listing.Bookings.Any(b=>b.Id==row.Id)),"Every archived terminal booking remains available in History");
         check(archived.Bookings.All(b=>b.BookingStatus is BookingStatus.Cancelled or BookingStatus.Declined or BookingStatus.Expired),"Archive rows expose the recorded unsuccessful lifecycle state");
         var archivedCode=$"BK-{cancel.CreatedAt.Year}-{cancel.Id:D3}";
         check((await archives.GetTrashHistoryAsync(new(){Search=archivedCode})).Bookings.Single().Id==cancel.Id,"Archives can find the displayed full booking identifier");
@@ -50,33 +50,34 @@ static class HistoryRegression
         check(future.Status==BookingStatus.Confirmed && !listing.Bookings.Any(b=>b.Id==future.Id),"Verified future event is not completed by payment verification");
         check(rejectedProof.Status==BookingStatus.AwaitingDownpayment && await archives.GetDetailsAsync(rejectedProof.Id)==null,"Rejected proof does not archive an active booking");
         check(complete.Status==BookingStatus.Completed&&cancel.Status==BookingStatus.Cancelled&&decline.Status==BookingStatus.Declined&&expired.Status==BookingStatus.Expired&&pending.Status==BookingStatus.Pending,"Classification does not rewrite terminal or pending booking states");
-        check((await history.GetSummaryAsync()).HistoryCount==await db.Bookings.CountAsync(b=>b.Status==BookingStatus.Completed),"History summary counts only Completed bookings");
+        check((await history.GetSummaryAsync()).HistoryCount==await db.Bookings.CountAsync(b=>BookingStatus.Terminal.Contains(b.Status)),"History summary counts all terminal bookings");
         var code=$"BK-{complete.CreatedAt.Year}-{complete.Id:D3}";
         check((await history.GetHistoryAsync(new(){Search=code})).Bookings.Single().Id==complete.Id,"History finds displayed booking code");
-        check((await history.GetHistoryAsync(new(){ServiceId=package.Id,BookingStatus=BookingStatus.Cancelled})).TotalCount==0,"Forged unsuccessful History filter cannot mix Archives into History");
+        check((await history.GetHistoryAsync(new(){ServiceId=package.Id,BookingStatus=BookingStatus.Cancelled} )).Bookings.Single().Id==cancel.Id,"History status filter locates Cancelled records");
         check((await history.GetHistoryAsync(new(){ServiceId=package.Id,PaymentStatus=PaymentStatus.Verified})).Bookings.Single().Id==complete.Id,"History payment review filter matches row status");
+        check((await history.GetHistoryAsync(new(){ServiceId=package.Id,BookingStatus=BookingStatus.Pending})).TotalCount==0,"Forged active status cannot escape terminal scope");
         check(await history.GetDetailsAsync(pending.Id)==null,"Active booking excluded from historical detail route");
-        check(await history.GetDetailsAsync(cancel.Id)==null&&(await archives.GetDetailsAsync(cancel.Id))?.Trash.Id==cancel.Id,"Cancelled record remains readable through Archives, outside completed History");
+        check((await history.GetDetailsAsync(cancel.Id)) is {ArchivedAt:null,CompletedAt:null},"Cancelled record is readable without invented dates");
         check(typeof(IHistoryService).GetMethod("GetHistoryForExportAsync")==null
             && typeof(HistoryService).GetMethod("GetHistoryForExportAsync")==null,
-            "Exclusive unpaged History export query has been retired without changing completed-only classification");
+            "Exclusive unpaged History export query has been retired without adding historical mutation routes");
         var detail=(await history.GetDetailsAsync(complete.Id))!;
         check(detail.AmountPaid==3000 && detail.RemainingBalance==7000 && detail.FinancialSummary!=null,"Owner history uses shared verified-payment summary");
         check(detail.CompletedAt==DateTime.Today.AddDays(-10),"History completion date does not become archive date");
         var pages=await history.GetHistoryAsync(new(){ServiceId=package.Id,Page=999,PageSize=2});
-        check(pages.Filters.Page==1 && pages.Bookings.Count==1 && pages.TotalPages==1,"History clamps pagination after excluding unsuccessful records");
-        check(!HistoryPresentation.Filtered(new(){BookingStatus=BookingStatus.Completed})
+        check(pages.Filters.Page==1 && pages.Bookings.Count==4 && pages.TotalPages==1,"History clamps pagination after excluding active records");
+        check(!HistoryPresentation.Filtered(new())
             && HistoryPresentation.Filtered(new(){Search="nonexistent",BookingStatus=BookingStatus.Completed}),
-            "Default Completed-only History filter is not mistaken for a user-applied search on an empty dataset");        var route=HistoryPresentation.Routes(new(){Search="Fixture",BookingStatus="Completed",DateRange="Year",Year=2026,ServiceId=package.Id,PaymentStatus="Verified",CompletedDateFrom=new(2026,1,1),PageSize=2},2);
+            "Default all-terminal History filter is not mistaken for a user-applied search on an empty dataset");        var route=HistoryPresentation.Routes(new(){Search="Fixture",BookingStatus="Completed",DateRange="Year",Year=2026,ServiceId=package.Id,PaymentStatus="Verified",CompletedDateFrom=new(2026,1,1),PageSize=2},2);
         check(route["Search"]=="Fixture" && route["Page"]=="2" && route["BookingStatus"]=="Completed" && route["Year"]=="2026" && route["PaymentStatus"]=="Verified" && route["CompletedDateFrom"]=="2026-01-01" && route["PageSize"]=="5","History links preserve all filters");
         check(!HistoryPresentation.ShowEvent(TimelineEventType.PaymentVerified,false) && !HistoryPresentation.ShowEvent(TimelineEventType.RefundRequested,false) && HistoryPresentation.ShowEvent(TimelineEventType.RescheduleApproved,false),"Staff timeline excludes financial events");
         check(HistoryPresentation.ShowEvent(TimelineEventType.PaymentVerified,true),"Owner timeline includes important financial events");
         ClaimsPrincipal Principal(string role)=>new(new ClaimsIdentity([new Claim(ClaimTypes.Role,role)],"Fixture"));
-        var controller=new HistoryController(history,archives){ControllerContext=new(){HttpContext=new DefaultHttpContext{User=Principal("Staff")}}};
+        var controller=new HistoryController(history){ControllerContext=new(){HttpContext=new DefaultHttpContext{User=Principal("Staff")}}};
         var staffFilters=new HistoryFilterViewModel {ServiceId=package.Id,PaymentStatus="Verified",RefundStatus="Refunded",SortBy="HighestRevenue"};
         var staff=(HistoryIndexViewModel)((ViewResult)await controller.Index(staffFilters)).Model!;
-        check(staff.TotalCount==1 && staffFilters.PaymentStatus==null && staffFilters.RefundStatus==null && staffFilters.SortBy=="Newest","Staff cannot infer financial state using history filters");
-        check(await controller.Details(cancel.Id) is RedirectToActionResult {ControllerName:"Bookings",ActionName:"Details"},"Staff legacy historical link keeps authorized operational detail access");
+        check(staff.TotalCount==4 && staffFilters.PaymentStatus==null && staffFilters.RefundStatus==null && staffFilters.SortBy=="Newest","Staff cannot infer financial state using history filters");
+        check(await controller.Details(cancel.Id) is ViewResult,"Staff can open read-only terminal details");
         var authorization=provider.GetRequiredService<IAuthorizationService>();
         var policies=provider.GetRequiredService<IAuthorizationPolicyProvider>();
         var policy=await AuthorizationPolicy.CombineAsync(policies,typeof(HistoryController).GetCustomAttributes<AuthorizeAttribute>());
@@ -86,7 +87,7 @@ static class HistoryRegression
             typeof(HistoryController).GetMethods().All(method=>method.Name!=action)),
             "History Print, CSV and PDF endpoints are absent for both Staff and Owner");
         controller.HttpContext.User=Principal("Owner");
-        check(await controller.Details(cancel.Id) is RedirectToActionResult {ControllerName:"TrashHistory",ActionName:"Details"},"Owner legacy History link redirects to the unsuccessful archive record");
+        check(await controller.Details(cancel.Id) is ViewResult,"Owner can open read-only terminal details");
         check(await controller.Details(complete.Id) is ViewResult,
             "Retired History downloads do not affect completed booking Details");
     }

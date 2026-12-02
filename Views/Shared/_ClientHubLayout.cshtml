@@ -50,12 +50,13 @@
     <span class="dropdown-header">Signed in as @hubName</span>
     <a class="dropdown-item" asp-controller="Profile" asp-action="Index"><i class="bi bi-person-circle" aria-hidden="true"></i> My profile</a>
     <div class="dropdown-divider"></div>
-    <form asp-controller="Account" asp-action="Logout" method="post">@Html.AntiForgeryToken()<button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Sign out</button></form>
+    <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#logoutConfirmModal"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Sign out</button>
    </div>
   </div>
  </div>
 </header>
 <main id="mainContent" tabindex="-1" class="client-main"><div class="container client-page-wrap hub-content">@RenderBody()</div></main><footer class="hub-footer"><span>&copy; @DateTime.Now.Year Aries d’ Magic Artist</span><a asp-controller="Home" asp-action="Privacy">Privacy</a></footer></div>
+<partial name="_LogoutConfirmation" />
 <script src="~/lib/jquery/dist/jquery.min.js"></script><script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script><script src="~/js/aries-confirm.js" asp-append-version="true"></script><script src="~/js/app-ui.js" asp-append-version="true"></script><script src="~/js/communication-global.js" asp-append-version="true"></script><script src="~/js/client-hub.js" asp-append-version="true"></script><script src="~/js/client-reference-20261106.js" asp-append-version="true"></script><script src="~/js/client-improvements-20261107.js" asp-append-version="true"></script>
 @await RenderSectionAsync("Scripts",required:false)<script src="~/js/client-ultra-20261108.js" asp-append-version="true"></script>
 <script src="~/js/aries-final-ui.js" asp-append-version="true"></script>

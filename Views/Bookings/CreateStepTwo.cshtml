@@ -163,7 +163,7 @@
 </div>
 
 <form asp-controller="Bookings" asp-action="SubmitBooking" method="post" id="bookingStepTwoForm">
-    <input type="hidden" name="AcceptedTermsVersion" value="2026-11-03-v2" />
+    <input type="hidden" name="AcceptedTermsVersion" value="@AriesMagicAppointmentSystem.Controllers.BookingsController.CurrentTermsVersion" />
     @Html.AntiForgeryToken()
 
     <input asp-for="EventType" type="hidden" />
@@ -425,7 +425,7 @@
         </div>
     </div>
 
-    <div class="modal fade" id="termsAgreementModal" tabindex="-1" aria-labelledby="termsAgreementModalLabel" aria-hidden="true">
+    <div class="modal fade" id="termsAgreementModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-labelledby="termsAgreementModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-xl">
         <div class="modal-content agreement-modal formal-agreement-modal">
 
@@ -446,87 +446,7 @@
             </div>
 
             <div class="agreement-formal-body">
-
-                <div class="agreement-term-row">
-                    <div class="agreement-term-icon">
-                        <i class="bi bi-cash-coin" aria-hidden="true"></i>
-                    </div>
-                    <div class="agreement-term-content">
-                        <h6>1. Downpayment</h6>
-                        <p>
-                            Choose a valid initial payment of at least &#8369;2,000: the minimum downpayment, 50% of the final booking total, or 100%. After Owner verification, any balance remaining after the minimum or 50% option is due on the event day.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="agreement-term-row">
-                    <div class="agreement-term-icon">
-                        <i class="bi bi-calendar-x" aria-hidden="true"></i>
-                    </div>
-                    <div class="agreement-term-content">
-                        <h6>2. Cancellation Policy</h6>
-                        <p>
-                            Direct Client cancellation is available for 24 hours after the Owner verifies the initial payment. At the exact deadline it ends; contact Staff through booking messages for a later cancellation review. Staff may approve a valid documented request. Cancellation does not automatically issue a refund.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="agreement-term-row">
-                    <div class="agreement-term-icon">
-                        <i class="bi bi-calendar2-week" aria-hidden="true"></i>
-                    </div>
-                    <div class="agreement-term-content">
-                        <h6>3. Rescheduling</h6>
-                        <p>
-                            Rescheduling due to emergencies, restrictions, or Acts of God
-                            is subject to availability.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="agreement-term-row">
-                    <div class="agreement-term-icon">
-                        <i class="bi bi-shield-check" aria-hidden="true"></i>
-                    </div>
-                    <div class="agreement-term-content">
-                        <h6>4. Service Guarantee</h6>
-                        <p>
-                            The service provider shall render the agreed service on the confirmed
-                            event date and time.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="agreement-term-row">
-                    <div class="agreement-term-icon">
-                        <i class="bi bi-camera" aria-hidden="true"></i>
-                    </div>
-                    <div class="agreement-term-content">
-                        <h6>5. Media Permission</h6>
-                        <p>
-                            Photos and videos from the event will only be published after receiving
-                            approval from the client.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="agreement-policy-highlight">
-                    <div class="agreement-policy-icon">
-                        <i class="bi bi-award" aria-hidden="true"></i>
-                    </div>
-
-                    <div>
-                        <h6>Implementation of First Payment, First Get</h6>
-                        <p>
-                            Schedules are not reserved until the downpayment is successfully submitted.
-                            If multiple clients choose the same schedule, the earliest client to submit
-                            a valid payment proof will secure the schedule.
-                        </p>
-                        <strong>
-                            First payment first get — the earliest submitted payment secures the schedule.
-                        </strong>
-                    </div>
-                </div>
+                <partial name="_BookingTermsText" />
 
                 <div class="agreement-formal-confirm">
                     <input asp-for="AcceptTerms"
