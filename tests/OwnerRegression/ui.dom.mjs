@@ -114,7 +114,15 @@ console.log('PASS chat duplicate-send prevention, draft preservation and failure
  check(!dialog.open&&d.getElementById('AcceptTerms').value==='false','Explicit cancel closes terms without accepting');
  d.getElementById('clientBookingWizard').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  check(dialog.open&&d.getElementById('confirmBookingTerms').disabled,'Reopening terms requires fresh consent');
- const consent=d.getElementById('termsModalConsent');consent.checked=true;consent.dispatchEvent(new w.Event('change'));d.getElementById('confirmBookingTerms').click();
+ const consent=d.getElementById('termsModalConsent');
+ const termsText=d.getElementById('bookingTermsText');
+ Object.defineProperties(termsText,{clientHeight:{value:100},scrollHeight:{value:300}});
+ termsText.dispatchEvent(new w.Event('scroll'));
+ check(consent.disabled,'Terms consent must stay disabled above the bottom');
+ termsText.scrollTop=200;
+ termsText.dispatchEvent(new w.Event('scroll'));
+ check(!consent.disabled&&!consent.checked&&d.getElementById('confirmBookingTerms').disabled,'Reaching the bottom unlocks only the checkbox');
+ consent.checked=true;consent.dispatchEvent(new w.Event('change'));d.getElementById('confirmBookingTerms').click();
  const send=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(send);const immediate=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(immediate);check(immediate.defaultPrevented,'Same-tick duplicate booking submit accepted');await tick();
  check(d.getElementById('clientBookingWizard').getAttribute('aria-busy')==='true','Booking submit has no real busy state');
  const again=new w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('clientBookingWizard').dispatchEvent(again);check(again.defaultPrevented,'Booking allows duplicate UI submission');

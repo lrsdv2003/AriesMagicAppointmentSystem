@@ -121,4 +121,18 @@
         <dialog id="cancellationConfirmation" aria-labelledby="cancelConfirmTitle"><h2 id="cancelConfirmTitle">Cancel BK-@Model.CreatedAt.Year-@Model.Id.ToString("D3")?</h2><p>This booking will be cancelled. A qualifying payment may be submitted for Owner refund review; no refund is automatic.</p><div class="d-flex gap-2"><button type="button" id="closeCancellationConfirmation" class="btn btn-outline-secondary">Keep booking</button><button type="submit" form="confirmCancellationForm" class="btn btn-danger">Confirm cancellation</button></div></dialog>
     </div>
 </div>
-<script>document.getElementById('openCancellationConfirmation')?.addEventListener('click',()=>document.getElementById('cancellationConfirmation')?.showModal());document.getElementById('closeCancellationConfirmation')?.addEventListener('click',()=>document.getElementById('cancellationConfirmation')?.close());</script>
+<script>
+    const cancellationDialog = document.getElementById('cancellationConfirmation');
+    const cancellationForm = document.getElementById('confirmCancellationForm');
+    const confirmCancellation = cancellationDialog.querySelector('[type="submit"]');
+    document.getElementById('openCancellationConfirmation').addEventListener('click', () => cancellationDialog.showModal());
+    document.getElementById('closeCancellationConfirmation').addEventListener('click', () => cancellationDialog.close());
+    cancellationForm.addEventListener('submit', event => {
+        if (confirmCancellation.disabled || !cancellationDialog.open) {
+            event.preventDefault();
+            return;
+        }
+        confirmCancellation.disabled = true;
+    });
+    window.addEventListener('pageshow', () => { confirmCancellation.disabled = false; });
+</script>

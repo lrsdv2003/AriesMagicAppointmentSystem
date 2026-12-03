@@ -1246,6 +1246,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             return RedirectToAction(nameof(PendingVerification));
         }
 
+        [HttpGet]
         [Authorize(Roles = "Client")]
         public async Task<IActionResult> RequestRefund(int? bookingId)
         {
@@ -1254,12 +1255,10 @@ namespace AriesMagicAppointmentSystem.Controllers
             var model = new RefundRequestViewModel
             {
                 FixedRefundAmount = FixedDownpaymentAmount,
-                Bookings = await GetRefundableBookingsAsync(appUserId)
+                Bookings = await GetRefundableBookingsAsync(appUserId, bookingId)
             };
-            if (bookingId.HasValue) {
-                var match=model.Bookings.FirstOrDefault(x=>x.Text.StartsWith($"BK-{DateTime.Now.Year}-{bookingId.Value:D3}",StringComparison.Ordinal));
-                if(match!=null&&int.TryParse(match.Value,out var paymentId))model.PaymentId=paymentId;
-            }
+            if (bookingId.HasValue && int.TryParse(model.Bookings.FirstOrDefault()?.Value, out var paymentId))
+                model.PaymentId = paymentId;
 
             return View(model);
         }
@@ -1629,7 +1628,7 @@ namespace AriesMagicAppointmentSystem.Controllers
         private Task<bool> HasValidImageSignatureAsync(IFormFile file)
             => ImageUploadValidation.HasMatchingSignatureAsync(file);
 
-        private async Task<List<SelectListItem>> GetRefundableBookingsAsync(string? appUserId)
+        private async Task<List<SelectListItem>> GetRefundableBookingsAsync(string? appUserId, int? bookingId = null)
         {
             if (string.IsNullOrWhiteSpace(appUserId))
             {
@@ -1637,7 +1636,8 @@ namespace AriesMagicAppointmentSystem.Controllers
             }
             var ids=await GetRefundEligiblePaymentIdsAsync(appUserId);
             var payments=await _context.Payments.Include(p=>p.Booking)
-                .Where(p=>ids.Contains(p.Id)).OrderByDescending(p=>p.UploadedAt).ToListAsync();
+                .Where(p => ids.Contains(p.Id) && (!bookingId.HasValue || p.BookingId == bookingId.Value))
+                .OrderByDescending(p => p.UploadedAt).ToListAsync();
             return payments.Select(p=>new SelectListItem { Value=p.Id.ToString(), Text=$"BK-{p.Booking!.CreatedAt.Year}-{p.Booking.Id:D3} · {p.Booking.PackageName} · ₱{p.Amount:N2} · {RefundReasonLabel(p.Booking,p)}" }).ToList();
         }
 
@@ -1732,8 +1732,7 @@ namespace AriesMagicAppointmentSystem.Controllers
         {
             var booking = payment.Booking!;
             if (booking.Status == BookingStatus.Confirmed
-                || (booking.Status == BookingStatus.Cancelled && (booking.CancellationSource == BookingCancellationPolicy.OwnerCancellationSource
-                    || booking.CancellationSource == BookingSchedulePolicy.EarlierPaymentSecuredSlotSource))
+                || (booking.Status == BookingStatus.Cancelled && BookingSchedulePolicy.ReleasedCancellationSources.Contains(booking.CancellationSource))
                 || await _context.Payments.AnyAsync(p => p.Id != payment.Id && p.BookingId == booking.Id
                     && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Verified))) return null;
             var peers = await BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking())

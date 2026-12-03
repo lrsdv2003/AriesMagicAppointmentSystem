@@ -1,7 +1,9 @@
 @model Booking
 @using AriesMagicAppointmentSystem.Services
 @{
-    var modalId = $"ownerCancelBooking-{Model.Id}";
+    var staffCancellation = User.IsInRole("Staff") && !User.IsInRole("Owner");
+    var action = staffCancellation ? "CancelAsStaff" : "CancelAsOwner";
+    var modalId = staffCancellation ? $"staffCancelBooking-{Model.Id}" : $"ownerCancelBooking-{Model.Id}";
     var reasonId = $"{modalId}-reason";
     var titleId = $"{modalId}-title";
     var noteId = $"{modalId}-note";
@@ -13,11 +15,11 @@
 </button>
 <div class="modal fade" id="@modalId" tabindex="-1" aria-labelledby="@titleId" aria-describedby="@noteId" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-            <form asp-controller="Bookings" asp-action="CancelAsOwner" method="post" class="modal-content" data-owner-cancellation>
+            <form asp-controller="Bookings" asp-action="@action" method="post" class="modal-content" data-owner-cancellation>
                 <input type="hidden" name="id" value="@Model.Id" />
                 <input type="hidden" name="fromDashboard" value="@((ViewData["OwnerCancellationFromDashboard"] is true).ToString().ToLowerInvariant())" />
                 <div class="modal-header">
-                    <h2 class="modal-title fs-5" id="@titleId">Cancel Booking</h2>
+                    <h2 class="modal-title fs-5" id="@titleId">Confirm Booking Cancellation</h2>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
@@ -27,6 +29,7 @@
                         <dt class="col-sm-4">Package</dt><dd class="col-sm-8">@Model.PackageName</dd>
                         <dt class="col-sm-4">Event starts</dt><dd class="col-sm-8">@Model.StartTime.ToString("MMM d, yyyy 'at' h:mm tt") Philippine time</dd>
                         <dt class="col-sm-4">Current status</dt><dd class="col-sm-8">@Model.Status</dd>
+                        <dt class="col-sm-4">Verified payments</dt><dd class="col-sm-8">@(Model.Payments.Any(p => p.Status == PaymentStatus.Verified) ? "On record" : "None on record")</dd>
                     </dl>
                     <p id="@noteId" class="alert alert-warning">This changes the booking to Cancelled and releases its reservation. Verified payments stay on record for separate financial review.</p>
                     <label class="form-label" for="@reasonId">Cancellation reason</label>

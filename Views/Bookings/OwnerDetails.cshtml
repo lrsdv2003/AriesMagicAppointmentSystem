@@ -25,7 +25,7 @@
     {
         <div class="alert alert-success" role="status">@bookingSuccess</div>
     }
-    @if (Model.Status == BookingStatus.Cancelled && Model.CancellationSource == BookingCancellationPolicy.OwnerCancellationSource)
+    @if (Model.Status == BookingStatus.Cancelled && Model.CancellationSource is BookingCancellationPolicy.OwnerCancellationSource or BookingCancellationPolicy.StaffCancellationSource)
     {
         <section class="alert alert-warning">
             <p class="mb-0"><strong>Cancellation reason</strong> @Model.CancellationReason</p>

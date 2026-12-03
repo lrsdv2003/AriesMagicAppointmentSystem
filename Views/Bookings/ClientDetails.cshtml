@@ -140,8 +140,11 @@
 <h3>Available actions</h3>
 @if(canDirectCancel && directCancelDeadline.HasValue){
  var deadline=TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(directCancelDeadline.Value,DateTimeKind.Utc),AriesMagicAppointmentSystem.Services.FeedbackPolicy.BusinessZone);
- <p>Direct cancellation is available until @deadline.ToString("MMM d, h:mm tt") Manila time. Refund eligibility is reviewed separately.</p>
- <a asp-action="Cancel" asp-route-id="@Model.Id" class="cn-button cn-danger-action"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancel Booking</a>
+ <div id="directCancellationAction" data-deadline="@DateTime.SpecifyKind(directCancelDeadline.Value, DateTimeKind.Utc).ToString("O")">
+  <p>Direct cancellation is available until @deadline.ToString("MMM d, yyyy 'at' h:mm tt") Philippine time. Refund eligibility is reviewed separately.</p>
+  <a asp-action="Cancel" asp-route-id="@Model.Id" class="cn-button cn-danger-action"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancel Booking</a>
+ </div>
+ <p id="directCancellationExpired" role="status" hidden>Your 24-hour direct cancellation window has ended. Message Staff to request a review.</p>
 }
 @if(canReschedule){
  <a asp-controller="RescheduleRequests" asp-action="Create" asp-route-bookingId="@Model.Id" class="cn-button cn-secondary"><i class="bi bi-calendar2-week" aria-hidden="true"></i> Reschedule Booking</a>
@@ -158,6 +161,26 @@
 </form>
 @if(pendingReschedule){<p>@(Model.Status == BookingStatus.Confirmed ? "A reschedule request is awaiting Staff review; your current schedule remains unchanged." : "A pending reschedule needs Staff resolution. See the current booking status above.")</p>}
 @if(ViewBag.CanRequestCancellationReview is bool canRequest && canRequest){<p>Your 24-hour direct cancellation window has ended. Message Staff to discuss your situation.</p>}
-@if(ViewBag.HasRefundEligibility is bool canRefund && canRefund){<p>An eligible payment may be submitted for Owner refund review through <a asp-controller="Payments" asp-action="MyRefundRequests">Refund Requests</a>.</p>}
+@if(ViewBag.HasRefundEligibility is bool canRefund && canRefund){<p>An eligible payment is available for Owner review. <a asp-controller="Payments" asp-action="RequestRefund" asp-route-bookingId="@Model.Id">Request a refund</a>.</p>}
 </section>
 </div>
+@section Scripts {
+    @if (canDirectCancel)
+    {
+        <script>
+            (() => {
+                const action = document.getElementById('directCancellationAction');
+                if (!action) return;
+                const deadline = Date.parse(action.dataset.deadline);
+                const expire = () => {
+                    if (Date.now() < deadline) return;
+                    action.hidden = true;
+                    document.getElementById('directCancellationExpired').hidden = false;
+                };
+                expire();
+                setTimeout(expire, Math.max(0, deadline - Date.now()));
+                window.addEventListener('pageshow', expire);
+            })();
+        </script>
+    }
+}

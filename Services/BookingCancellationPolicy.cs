@@ -7,6 +7,9 @@ namespace AriesMagicAppointmentSystem.Services;
 public static class BookingCancellationPolicy
 {
     public const string OwnerCancellationSource = "OwnerCancellation";
+    public const string StaffCancellationSource = "StaffInitiatedCancellation";
+    public const string StaffReviewCancellationSource = "StaffApprovedClientRequest";
+    public const string ClientCancellationSource = "Client24HourWindow";
     public const int MinimumReasonLength = 8;
     public const int MaximumReasonLength = 1000;
 
@@ -32,10 +35,10 @@ public static class BookingCancellationPolicy
     public static bool IsClientDirectCancellationAllowed(Booking booking, Payment? initialVerifiedPayment, DateTime nowUtc)
     {
         if (nowUtc.Kind != DateTimeKind.Utc) throw new ArgumentException("Cancellation decisions require a UTC timestamp.", nameof(nowUtc));
-        return booking.Status is BookingStatus.Pending or BookingStatus.AwaitingDownpayment or BookingStatus.AwaitingVerification or BookingStatus.Confirmed
-            && !booking.RefundEligible
+        return IsOwnerCandidate(booking, TimeZoneInfo.ConvertTimeFromUtc(nowUtc, FeedbackPolicy.BusinessZone))
             && initialVerifiedPayment?.Status == PaymentStatus.Verified
-            && initialVerifiedPayment.InitialVerificationAtUtc.HasValue
-            && nowUtc < initialVerifiedPayment.InitialVerificationAtUtc.Value.AddHours(24);
+            && initialVerifiedPayment.InitialVerificationAtUtc is DateTime verifiedAtUtc
+            && verifiedAtUtc <= nowUtc
+            && nowUtc < verifiedAtUtc.AddHours(24);
     }
 }

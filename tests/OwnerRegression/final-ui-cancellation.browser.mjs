@@ -226,9 +226,11 @@ try {
   const file = await client.$(picker);
   await file.uploadFile(path.resolve('tests/ReleaseIntegration/Fixtures/payment.png'));
   await Promise.all([client.waitForNavigation({waitUntil: 'domcontentloaded'}), client.click(replacementSection + ' button[type=submit]')]);
+  const replacementError = await client.$eval('main', element => element.querySelector('[role="alert"]')?.textContent.trim());
   check(!(await client.$(replacementSection)) && (await client.$eval('main', element => element.innerText))
     .includes('Your new payment proof was submitted and is awaiting Owner verification.'),
-    'Client submits the replacement and sees that it is awaiting Owner verification');
+    'Client submits the replacement and sees that it is awaiting Owner verification'
+      + (replacementError ? ': ' + replacementError : ''));
   passed = true;
 } finally {
   await browser.close();

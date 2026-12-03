@@ -6,8 +6,9 @@
 
 <div class="cn-page client-final-refund">
 <header class="hub-heading"><div><span class="hub-kicker">Client Portal</span><h1>Request Refund</h1><p>Refund requests are available only for eligible payments and require Owner approval.</p></div></header>
+@if (TempData["Success"] is string success) { <p class="cn-success" role="status">@success</p> }
 @if(!Model.Bookings.Any()){
- <section class="hub-card hub-empty"><i class="bi bi-wallet2" aria-hidden="true"></i><h2>No eligible payments for refund</h2><p>You currently have no payments eligible for a refund request.</p><a asp-controller="Bookings" asp-action="MyBookings" class="cn-button cn-primary">View My Bookings</a></section>
+ <section class="hub-card hub-empty"><i class="bi bi-wallet2" aria-hidden="true"></i><h2>No eligible payments for refund</h2><p>No verified payment is available for a new refund request. Check My Refund Requests for an existing request or contact Staff for help.</p><a asp-controller="Payments" asp-action="MyRefundRequests" class="cn-button cn-secondary">My Refund Requests</a><a asp-controller="Communications" asp-action="Index" class="cn-button cn-primary">Contact Staff</a></section>
 }else{
 <form asp-action="RequestRefund" method="post" id="clientFinalRefundForm">
 @Html.AntiForgeryToken()

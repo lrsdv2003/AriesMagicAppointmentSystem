@@ -9,3 +9,9 @@ The 28 October 2026 pre-publication Gitleaks 8.30.1 audit reported no findings a
 Operational hosting reports, backup manifests, machine-specific preview guides, generated passwords, publish output and test state remain local/ignored. Approved static performance photos under `wwwroot/images/client` are application content; private client uploads are never moved there for publication. Publication permission for the supplied performance photography was explicitly confirmed by the owner.
 
 If a real previously committed secret is discovered later: notify the owner privately using only affected path/commit/rule metadata; revoke/rotate it through the issuing provider, assess access, remove the active value from source and use protected secret storage. Removing the latest file or adding an ignore rule does not remove old commits. Preserve existing Git history unless the owner separately authorizes a coordinated history rewrite and collaborator recovery plan; never force-push as an automatic remediation.
+
+## Historical documentation false positive
+
+[CI run 46933031190](https://github.com/lrsdv2003/AriesMagicAppointmentSystem/actions/runs/46933031190) scanned 174 commits and reported one `generic-api-key` finding. The matching text on line 104 of `THREE_ROLE_MIGRATION_REPORT_20261111.md` at commit `1c8962d4331339a90f897d8701076f2c34aa62ea` is the label for the Personnel/Staff enrollment check in a prose deployment checklist. The redacted log places the match between “Staff/Client authentication” and “enrollment with an”. The source at that exact revision confirms the label is ordinary documentation with no credential assignment or value.
+
+The root `.gitleaksignore` records the exact commit, file, rule and line fingerprint. The detector and scan scopes remain configured as before. The exception applies only to this historical finding and should be reviewed if its fingerprint or rationale changes.
