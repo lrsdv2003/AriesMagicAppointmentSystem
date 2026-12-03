@@ -5606,6 +5606,13 @@ body.client-concierge .cn-terms-dialog .client-terms-consent{display:flex;gap:10
 body.client-concierge .cn-terms-dialog .client-terms-consent input{margin-top:3px;accent-color:#2096dd;min-width:17px;min-height:17px}
 body.client-concierge .cn-terms-dialog>.cn-actions{padding:13px 23px 18px;margin:0;border-top:1px solid #315c77;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px}
 body.client-concierge .cn-terms-dialog button:focus-visible{outline:3px solid #ffdc80;outline-offset:2px}
+body.client-concierge .cn-terms-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+body.client-concierge .cn-terms-dialog header p{margin:4px 0 0;color:#d9eaf4}
+body.client-concierge .cn-terms-dialog .cn-terms-full-text{min-height:0;overscroll-behavior:contain}
+body.client-concierge .cn-terms-dialog footer{border-top:1px solid #416780;padding:8px clamp(12px,3vw,23px) 12px}
+body.client-concierge .cn-terms-dialog footer .cn-help{margin:0}
+body.client-concierge .cn-terms-dialog footer .client-terms-consent{margin:6px 0}
+body.client-concierge .cn-terms-dialog footer .cn-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0}
 @media(max-width:850px){body.client-concierge .r2-booking-wizard #bookingReview .cn-review-block dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){body.client-hub .r2-bookings-tools{grid-template-columns:1fr!important}body.client-concierge .r2-booking-wizard #packageInclusions{grid-template-columns:1fr!important}body.client-concierge .r2-booking-wizard [data-step="2"] .cn-fields{grid-template-columns:1fr!important}body.client-concierge .r2-booking-wizard #bookingReview .cn-review-block dl{grid-template-columns:1fr}body.client-concierge .cn-terms-dialog .cn-terms-full-text{padding:15px;max-height:52dvh!important}body.client-concierge .cn-terms-dialog header{padding:13px 15px}body.client-concierge .cn-terms-dialog>.cn-actions{padding:12px 15px}body.client-concierge .r2-concierge-topbar .ultra-my-bookings-button{padding:7px!important;min-width:36px}}
 

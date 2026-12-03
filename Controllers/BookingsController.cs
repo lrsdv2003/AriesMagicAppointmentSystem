@@ -1110,10 +1110,12 @@ namespace AriesMagicAppointmentSystem.Controllers
                          || (m.RelatedBookingId == booking.Id &&
                              m.Conversation.ConversationType == ConversationTypes.ClientSupport &&
                              m.Conversation.SupportClientId == booking.ApplicationUserId)));
+                ViewBag.CanCancelConfirmed = BookingCancellationPolicy.IsOwnerCandidate(booking, FeedbackPolicy.BusinessNow)
+                    && !await BookingCancellationPolicy.HasOwnerCancellationConflictAsync(_context, booking.Id)
+                    && !await PaymentCompetitionMutationGuard.HasUnallocatedClaimForDisplayAsync(_context, booking.Id, HttpContext.RequestAborted);
                 if (User.IsInRole("Owner"))
                 {
-                    ViewBag.CanOwnerCancel = BookingCancellationPolicy.IsOwnerCandidate(booking, FeedbackPolicy.BusinessNow)
-                        && !await BookingCancellationPolicy.HasOwnerCancellationConflictAsync(_context, booking.Id);
+                    ViewBag.CanOwnerCancel = ViewBag.CanCancelConfirmed;
                     ViewBag.FinancialSummary = await _financialService.GetSummaryAsync(booking.Id);
                     ViewBag.OwnerRefunds = await _context.RefundRequests.AsNoTracking()
                         .Where(r => r.BookingId == booking.Id)
@@ -1129,9 +1131,9 @@ namespace AriesMagicAppointmentSystem.Controllers
             var initialPayment = booking.Payments.Where(p => p.Status == PaymentStatus.Verified && p.InitialVerificationAtUtc.HasValue)
                 .OrderBy(p => p.InitialVerificationAtUtc).FirstOrDefault();
             var deadline = initialPayment?.InitialVerificationAtUtc?.AddHours(24);
-            ViewBag.CanDirectCancel = deadline.HasValue && DateTime.UtcNow < deadline.Value
-                && ClientCancellableStatuses.Contains(booking.Status) && !booking.RefundEligible
-                && !booking.Payments.Any(p => p.Status is PaymentStatus.Pending or PaymentStatus.AdditionalEvidenceRequired);
+            ViewBag.CanDirectCancel = BookingCancellationPolicy.IsClientDirectCancellationAllowed(booking, initialPayment, DateTime.UtcNow)
+                && !await BookingCancellationPolicy.HasOwnerCancellationConflictAsync(_context, booking.Id)
+                && !await PaymentCompetitionMutationGuard.HasUnallocatedClaimForDisplayAsync(_context, booking.Id, HttpContext.RequestAborted);
             ViewBag.CancellationDeadline = deadline;
             ViewBag.CanRequestCancellationReview = deadline.HasValue && DateTime.UtcNow >= deadline.Value
                 && ClientCancellableStatuses.Contains(booking.Status) && !booking.RefundEligible
@@ -1590,7 +1592,16 @@ namespace AriesMagicAppointmentSystem.Controllers
         [HttpPost]
         [Authorize(Roles = "Owner")]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> CancelAsOwner(int id, string? reason, bool fromDashboard = false)
+        public Task<IActionResult> CancelAsOwner(int id, string? reason, bool fromDashboard = false) =>
+            CancelConfirmedInternallyAsync(id, reason, "Owner", BookingCancellationPolicy.OwnerCancellationSource, fromDashboard);
+
+        [HttpPost]
+        [Authorize(Roles = "Staff")]
+        [ValidateAntiForgeryToken]
+        public Task<IActionResult> CancelAsStaff(int id, string? reason) =>
+            CancelConfirmedInternallyAsync(id, reason, "Staff", BookingCancellationPolicy.StaffCancellationSource, false);
+
+        private async Task<IActionResult> CancelConfirmedInternallyAsync(int id, string? reason, string actorRole, string source, bool fromDashboard)
         {
             IActionResult ReturnToBooking() => fromDashboard
                 ? RedirectToAction(nameof(DashboardController.Owner), "Dashboard")
@@ -1647,6 +1658,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             }
 
             var staff = await _userManager.GetUsersInRoleAsync("Staff");
+            var owners = await _userManager.GetUsersInRoleAsync("Owner");
             var cancelledAtUtc = DateTime.UtcNow;
             if (!BookingCancellationPolicy.IsOwnerCandidate(booking, TimeZoneInfo.ConvertTimeFromUtc(cancelledAtUtc, FeedbackPolicy.BusinessZone)))
             {
@@ -1660,14 +1672,14 @@ namespace AriesMagicAppointmentSystem.Controllers
             booking.Status = BookingStatus.Cancelled;
             booking.CancelledAtUtc = cancelledAtUtc;
             booking.CancelledByUserId = actorId;
-            booking.CancellationActorRole = "Owner";
+            booking.CancellationActorRole = actorRole;
             booking.CancellationReason = reason;
-            booking.CancellationSource = BookingCancellationPolicy.OwnerCancellationSource;
+            booking.CancellationSource = source;
             booking.CancellationPreviousStatus = previousStatus;
             _context.BookingTimelines.Add(new BookingTimeline
             {
                 BookingId = id, EventType = TimelineEventType.BookingCancelled, CreatedAt = cancelledAtUtc,
-                Notes = "Cancelled by Owner." + (requiresFinancialReview ? " Verified payments retained. Financial review required." : "")
+                Notes = $"Cancelled by {actorRole}." + (requiresFinancialReview ? " Verified payments retained. Financial review required." : "")
             });
 
             var detailLink = Url.Action(nameof(Details), "Bookings", new { id });
@@ -1676,17 +1688,17 @@ namespace AriesMagicAppointmentSystem.Controllers
                 _context.Notifications.Add(new Notification
                 {
                     UserId = clientId, Title = "Booking cancelled", CreatedAt = cancelledAtUtc, Link = detailLink,
-                    Message = $"The Owner cancelled booking {code}."
+                    Message = $"A {actorRole} user cancelled booking {code}."
                         + (requiresFinancialReview ? " A financial review is required. Any refund is handled separately. Contact Staff for help." : "")
                 });
-            foreach (var user in staff.Where(user => user.IsActive && user.Id != clientId && user.Id != actorId).DistinctBy(user => user.Id))
+            foreach (var user in staff.Concat(owners).Where(user => user.IsActive && user.Id != clientId && user.Id != actorId).DistinctBy(user => user.Id))
                 _context.Notifications.Add(new Notification
                 {
                     UserId = user.Id, Title = "Confirmed booking cancelled", CreatedAt = cancelledAtUtc, Link = detailLink,
-                    Message = $"The Owner cancelled booking {code}. It was removed from confirmed reservations."
+                    Message = $"A {actorRole} user cancelled booking {code}. It was removed from confirmed reservations."
                 });
 
-            await _activityService.LogAsync(SystemActivityType.BookingCancelled, $"Owner cancelled booking {code}.",
+            await _activityService.LogAsync(SystemActivityType.BookingCancelled, $"{actorRole} cancelled booking {code}.",
                 actorId, User.Identity?.Name, id.ToString(), "Booking",
                 new { BookingId = id, PreviousStatus = previousStatus, NewStatus = booking.Status, Reason = reason,
                     Source = booking.CancellationSource, AtUtc = cancelledAtUtc, FinancialReviewRequired = requiresFinancialReview });
@@ -1732,7 +1744,7 @@ namespace AriesMagicAppointmentSystem.Controllers
                 TempData["Error"] = "A payment claim is still being reviewed. Contact Staff before requesting cancellation.";
                 return RedirectToAction(nameof(MyBookings));
             }
-            if (booking.Payments.Any(p => p.Status is PaymentStatus.Pending or PaymentStatus.AdditionalEvidenceRequired)
+            if (await BookingCancellationPolicy.HasOwnerCancellationConflictAsync(_context, booking.Id)
                 || !BookingCancellationPolicy.IsClientDirectCancellationAllowed(booking, verifiedInitial, DateTime.UtcNow))
             {
                 TempData["Error"] = verifiedInitial == null
@@ -1785,19 +1797,24 @@ namespace AriesMagicAppointmentSystem.Controllers
                 TempData["Error"] = "A payment claim is still being reviewed. Contact Staff before requesting cancellation.";
                 return RedirectToAction(nameof(MyBookings));
             }
-            if (booking.Payments.Any(p => p.Status is PaymentStatus.Pending or PaymentStatus.AdditionalEvidenceRequired)
-                || !BookingCancellationPolicy.IsClientDirectCancellationAllowed(booking, verifiedInitial, DateTime.UtcNow))
+            var hasConflict = await BookingCancellationPolicy.HasOwnerCancellationConflictAsync(_context, booking.Id);
+            var occupied = await BookingSchedulePolicy.ScheduleOccupancy(_context.Bookings.AsNoTracking(), _context.Payments.AsNoTracking())
+                .Where(b => b.Id != booking.Id && b.EventDate.Date == booking.EventDate.Date).ToListAsync();
+            var routeError = BookingSchedulePolicy.RemovalTravelError(booking, occupied, _venueDistanceService);
+            var cancelledAtUtc = DateTime.UtcNow;
+            if (hasConflict || routeError != null
+                || !BookingCancellationPolicy.IsClientDirectCancellationAllowed(booking, verifiedInitial, cancelledAtUtc))
             {
-                TempData["Error"] = "This booking is outside the direct cancellation window or is no longer eligible. Contact Staff if you need a cancellation review.";
+                TempData["Error"] = routeError ?? "This booking is outside the direct cancellation window or is no longer eligible. Contact Staff if you need a cancellation review.";
                 return RedirectToAction(nameof(MyBookings));
             }
 
             var previousStatus = booking.Status;
-            booking.CancelledAtUtc = DateTime.UtcNow;
+            booking.CancelledAtUtc = cancelledAtUtc;
             booking.CancelledByUserId = appUserId;
             booking.CancellationActorRole = "Client";
             booking.CancellationReason = "Client direct cancellation within 24 hours of initial payment verification.";
-            booking.CancellationSource = "Client24HourWindow";
+            booking.CancellationSource = BookingCancellationPolicy.ClientCancellationSource;
             booking.CancellationPreviousStatus = previousStatus;
             booking.CancellationPaymentId = verifiedInitial!.Id;
             booking.RefundEligible = true;
@@ -1838,7 +1855,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             await transaction.CommitAsync();
 
             TempData["Success"] = "Your booking was cancelled successfully.";
-            return RedirectToAction(nameof(MyBookings));
+            return RedirectToAction(nameof(PaymentsController.RequestRefund), "Payments", new { bookingId = booking.Id });
         }
 
         [HttpPost]
@@ -1903,7 +1920,7 @@ namespace AriesMagicAppointmentSystem.Controllers
             booking.CancelledByUserId = actor;
             booking.CancellationActorRole = "Staff";
             booking.CancellationReason = reason;
-            booking.CancellationSource = "StaffApprovedClientRequest";
+            booking.CancellationSource = BookingCancellationPolicy.StaffReviewCancellationSource;
             booking.CancellationPreviousStatus = previousStatus;
             booking.CancellationPaymentId = verifiedInitial.Id;
             booking.RefundEligible = true;

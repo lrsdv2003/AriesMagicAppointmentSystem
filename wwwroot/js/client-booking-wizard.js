@@ -8,19 +8,19 @@
     if (venue?.length <= 500) $('PartyVenue').value = venue;
   }
   const terms = $('fullBookingTerms'), consent = $('termsModalConsent'), agree = $('confirmBookingTerms');
-  let termsAccepted = false, previousOverflow = '';
+  let termsAccepted = false, previousOverflow = '', termsOpener, reachedEnd = false;
   const termsText = $('bookingTermsText'), termsScrollHelp = $('termsScrollHelp');
   function updateTermsScrollGate(){
-    if(!termsText || !consent || !agree)return;
-    const atBottom = termsText.scrollTop + termsText.clientHeight >= termsText.scrollHeight - 4;
-    const fitsWithoutScroll = termsText.scrollHeight <= termsText.clientHeight + 4;
-    const reachedEnd = atBottom || fitsWithoutScroll;
+    if(!terms.open || !termsText?.clientHeight || !consent || !agree)return;
+    reachedEnd ||= termsText.scrollTop + termsText.clientHeight >= termsText.scrollHeight - 1;
     consent.disabled = !reachedEnd;
     if(!reachedEnd)consent.checked = false;
     agree.disabled = !reachedEnd || !consent.checked;
     if(termsScrollHelp)termsScrollHelp.hidden = reachedEnd;
   }
   function openTerms(){
+    termsOpener = document.activeElement;
+    reachedEnd = false;
     termsAccepted = false; $('AcceptTerms').value = 'false';
     consent.checked = false;consent.disabled = true;agree.disabled = true;
     if(termsText)termsText.scrollTop = 0;
@@ -36,10 +36,10 @@
     terms.addEventListener('cancel', event => event.preventDefault());
     terms.addEventListener('close',()=>{
       document.body.style.overflow=previousOverflow||'';
-      if(!termsAccepted)$('submitBooking')?.focus();
+      if(!termsAccepted)termsOpener?.focus();
     });
     agree.addEventListener('click',()=>{
-      if(!consent.checked)return;
+      if(!reachedEnd || !consent.checked)return;
       termsAccepted = true;
       $('AcceptTerms').value = 'true';
       terms.close();

@@ -155,7 +155,29 @@ else
 <script type="application/json" id="wizardRemoved">@Html.Raw(JsonSerializer.Serialize(Model.RemovedInclusionIds))</script>
 <script type="application/json" id="wizardEventRules">@Html.Raw(JsonSerializer.Serialize(eventTypes.ToDictionary(type => type, type => AriesMagicAppointmentSystem.Services.BookingEventDetailsPolicy.For(type))))</script>
 }
-<dialog id="fullBookingTerms" class="cn-terms-dialog" aria-labelledby="fullBookingTermsTitle"><header><h2 id="fullBookingTermsTitle">Full Terms &amp; Conditions</h2><button type="button" data-close-terms aria-label="Close full terms">×</button></header><div class="cn-terms-full-text" id="bookingTermsText" tabindex="0" role="region" aria-label="Complete booking Terms and Conditions"><partial name="_BookingTermsText"/></div><p class="cn-help" id="termsScrollHelp">Please scroll to the bottom to enable the agreement option.</p><label class="cn-check client-terms-consent"><input type="checkbox" id="termsModalConsent" disabled/><span>I have read and agree to the Terms and Conditions for this booking.</span></label><div class="cn-actions"><button type="button" data-close-terms class="cn-button cn-secondary">Cancel</button><button type="button" id="confirmBookingTerms" class="cn-button cn-primary" disabled>Agree and submit booking</button></div></dialog>
+<dialog id="fullBookingTerms" class="cn-terms-dialog" aria-labelledby="fullBookingTermsTitle">
+    <header>
+        <div>
+            <h2 id="fullBookingTermsTitle">Terms and Conditions</h2>
+            <p>Please review the booking policies before submitting your request.</p>
+        </div>
+        <button type="button" data-close-terms aria-label="Close terms">×</button>
+    </header>
+    <div class="cn-terms-full-text" id="bookingTermsText" tabindex="0" autofocus role="region" aria-label="Complete booking Terms and Conditions">
+        <partial name="_BookingTermsText" />
+    </div>
+    <footer>
+        <p class="cn-help" id="termsScrollHelp">Scroll to the bottom to enable agreement.</p>
+        <label class="cn-check client-terms-consent">
+            <input type="checkbox" id="termsModalConsent" disabled />
+            <span>I have read and agree to the Terms and Conditions for this booking.</span>
+        </label>
+        <div class="cn-actions">
+            <button type="button" data-close-terms class="cn-button cn-secondary">Cancel</button>
+            <button type="button" id="confirmBookingTerms" class="cn-button cn-primary" disabled>Agree and Continue</button>
+        </div>
+    </footer>
+</dialog>
 </div>
 @section Scripts {
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>

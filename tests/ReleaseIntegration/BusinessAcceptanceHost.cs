@@ -141,6 +141,8 @@ internal static class BusinessAcceptanceHost
             if (finalUi)
             {
                 var replacementBooking = NewBooking(92, BookingStatus.AwaitingVerification);
+                replacementBooking.VenueVerificationStatus = VenueLocationPolicy.CustomerConfirmed;
+                replacementBooking.TravelFeeStatus = VenueLocationPolicy.Calculated;
                 var originalPath = "payments/" + Guid.NewGuid().ToString("N") + ".png";
                 File.Copy(proofSource, Path.Combine(privateRoot, "financial-proofs", originalPath));
                 replacementProof = new Payment

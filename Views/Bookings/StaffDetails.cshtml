@@ -34,9 +34,13 @@
             <partial name="_StaffBookingDetailsSections" model="Model" />
     @if (isPending || Model.Status is BookingStatus.AwaitingDownpayment or BookingStatus.AwaitingVerification ||
          (Model.Status == BookingStatus.Confirmed && User.IsInRole("Staff") && (changeProposal != null || canProposeChange)) ||
-         canStaffCancel || !string.IsNullOrWhiteSpace(Model.InternalNotes))
+         canStaffCancel || ViewBag.CanCancelConfirmed is true || !string.IsNullOrWhiteSpace(Model.InternalNotes))
     {
     <section class="dashboard-panel staff-decision-panel staff-unified-actions" aria-label="Booking actions and staff review">
+        @if (ViewBag.CanCancelConfirmed is true)
+        {
+            <partial name="_OwnerCancelBooking" model="Model" />
+        }
         @if (isPending)
         {
             <div class="staff-decision-actions">

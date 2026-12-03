@@ -59,9 +59,15 @@ internal static class ReleaseIntegrationRunner
         Check(PaymentOptions.Build(10000m, 2000m).Count == 0, "Verified initial payment locks additional client upload choices");
         var cancellationTime = new DateTime(2026, 11, 3, 12, 0, 0, DateTimeKind.Utc);
         var cancellationPayment = new Payment { Status = PaymentStatus.Verified, InitialVerificationAtUtc = cancellationTime };
-        var cancellationBooking = new Booking { Status = BookingStatus.Confirmed };
+        var cancellationBooking = new Booking
+        {
+            Status = BookingStatus.Confirmed,
+            StartTime = new DateTime(2026, 11, 5, 12, 0, 0),
+            EndTime = new DateTime(2026, 11, 5, 13, 0, 0)
+        };
         Check(BookingCancellationPolicy.IsClientDirectCancellationAllowed(cancellationBooking, cancellationPayment, cancellationTime.AddHours(23).AddMinutes(59)), "Client may cancel strictly before the verified 24-hour deadline");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(cancellationBooking, cancellationPayment, cancellationTime.AddHours(24)), "Client cancellation is denied at the exact 24-hour deadline");
+        Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(cancellationBooking, cancellationPayment, cancellationTime.AddMinutes(-1)), "Client cancellation is denied before verification");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(cancellationBooking, new Payment { Status = PaymentStatus.Pending, InitialVerificationAtUtc = cancellationTime }, cancellationTime.AddHours(1)), "Pending payment does not start the Client cancellation window");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(cancellationBooking, new Payment { Status = PaymentStatus.Verified }, cancellationTime.AddHours(1)), "Legacy verified records without an immutable UTC timestamp are not assigned a fabricated window");
         Check(!BookingCancellationPolicy.IsClientDirectCancellationAllowed(new Booking { Status = BookingStatus.Completed }, cancellationPayment, cancellationTime.AddHours(1)), "Completed booking cannot be directly cancelled");
@@ -398,7 +404,9 @@ internal static class ReleaseIntegrationRunner
                 Check(page.StatusCode==HttpStatusCode.OK && (await page.Content.ReadAsStringAsync()).Contains("Cancel Booking"),"Resolved claim does not block otherwise eligible cancellation form");
             paymentForBoundary.InitialVerificationAtUtc=DateTime.UtcNow.AddHours(-23).AddMinutes(-59);
             await db.SaveChangesAsync();
-            using(var cancel=await Post(client,"/Bookings/Cancel",clientToken,("id",booking.Id.ToString()))) Check(cancel.StatusCode==HttpStatusCode.Redirect,"Client cancels within the verified 24-hour window");
+            using(var cancel=await Post(client,"/Bookings/Cancel",clientToken,("id",booking.Id.ToString())))
+                Check(cancel.StatusCode==HttpStatusCode.Redirect && cancel.Headers.Location?.OriginalString == $"/Payments/RequestRefund?bookingId={booking.Id}",
+                    "Client cancellation within the verified 24-hour window redirects to the booking refund form");
             Check(await db.Bookings.AnyAsync(b=>b.Id==booking.Id&&b.Status==BookingStatus.Cancelled&&b.RefundEligible&&b.RefundEligibilityReason=="ClientCancellationWithin24Hours"),"Client cancellation and system refund eligibility are recorded together");
             var refundToken=await GetToken(client,$"/Payments/RequestRefund?bookingId={booking.Id}");
             using(var refundForm=new FormUrlEncodedContent(new Dictionary<string,string>{{"PaymentId",payment.Id.ToString()},{"GCashAccountName","Isolated Client"},{"GCashNumber","09123456789"},{"RefundAcknowledged","true"},{"__RequestVerificationToken",refundToken}}))

@@ -172,5 +172,39 @@ internal static class OwnerCancellationHttpChecks
             && await db.Payments.AsNoTracking().AnyAsync(p => p.BookingId == competing.Id && p.Status == PaymentStatus.Pending)
             && !await db.Bookings.AsNoTracking().AnyAsync(b => b.Id == competing.Id && b.Status == BookingStatus.Confirmed),
             "Released slot accepts the next eligible proof without confirming a second reservation automatically");
+
+        var staffBooking = MakeBooking(slot.AddDays(10));
+        db.Bookings.Add(staffBooking);
+        await db.SaveChangesAsync();
+        var staffPayment = new Payment
+        {
+            BookingId = staffBooking.Id, Status = PaymentStatus.Verified, Amount = 2000,
+            PaymentMethod = "GCash", ProofImagePath = "payments/staff-cancel-existing.png",
+            InitialVerificationAtUtc = DateTime.UtcNow.AddHours(-26)
+        };
+        db.Payments.Add(staffPayment);
+        await db.SaveChangesAsync();
+        var staffPage = await staff.GetStringAsync(Details(staffBooking));
+        check(staffPage.Contains($"id=\"staffCancelBooking-{staffBooking.Id}\""),
+            "Staff details offer direct cancellation after the Client window");
+        async Task<HttpResponseMessage> PostStaff(HttpClient http, string token) =>
+            await http.PostAsync("/Bookings/CancelAsStaff", new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["id"] = staffBooking.Id.ToString(), ["reason"] = reason, ["__RequestVerificationToken"] = token
+            }));
+        using var deniedStaffAction = await PostStaff(client, Token(clientDetails));
+        check(deniedStaffAction.Headers.Location?.ToString().Contains("AccessDenied") == true,
+            "Client cannot invoke Staff cancellation");
+        using var staffCancel = await PostStaff(staff, Token(staffPage));
+        using var staffRetry = await PostStaff(staff, Token(staffPage));
+        check(staffCancel.StatusCode == HttpStatusCode.Redirect && staffRetry.StatusCode == HttpStatusCode.Redirect
+            && await db.Bookings.AsNoTracking().AnyAsync(b => b.Id == staffBooking.Id && b.Status == BookingStatus.Cancelled
+                && b.CancellationSource == BookingCancellationPolicy.StaffCancellationSource && b.CancelledByUserId == staffId
+                && b.CancellationReason == reason && !b.RefundEligible)
+            && await db.BookingTimelines.CountAsync(t => t.BookingId == staffBooking.Id && t.EventType == TimelineEventType.BookingCancelled) == 1,
+            "Staff cancellation records one audited transition without granting refund eligibility");
+        check(await db.Payments.AsNoTracking().AnyAsync(p => p.Id == staffPayment.Id && p.Status == PaymentStatus.Verified)
+            && !await BookingSchedulePolicy.PaymentLockedBookings(db.Payments.AsNoTracking()).AnyAsync(b => b.Id == staffBooking.Id),
+            "Staff cancellation releases the slot and retains verified payment evidence");
     }
 }

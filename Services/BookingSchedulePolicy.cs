@@ -89,9 +89,17 @@ public static class BookingSchedulePolicy
             .Where(payment => payment.Booking != null)
             .Select(payment => payment.Booking!)
             .Where(booking => booking.Status != BookingStatus.Cancelled
-                || (booking.CancellationSource != BookingCancellationPolicy.OwnerCancellationSource
-                    && booking.CancellationSource != EarlierPaymentSecuredSlotSource));
+                || !ReleasedCancellationSources.Contains(booking.CancellationSource));
     }
+
+    internal static readonly string[] ReleasedCancellationSources =
+    [
+        BookingCancellationPolicy.OwnerCancellationSource,
+        BookingCancellationPolicy.StaffCancellationSource,
+        BookingCancellationPolicy.StaffReviewCancellationSource,
+        BookingCancellationPolicy.ClientCancellationSource,
+        EarlierPaymentSecuredSlotSource
+    ];
 
     public static IQueryable<Booking> ScheduleOccupancy(
         IQueryable<Booking> bookings,
